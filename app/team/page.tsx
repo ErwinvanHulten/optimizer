@@ -1,0 +1,134 @@
+import Link from 'next/link';
+import { requireTeam } from '@/lib/auth';
+import { supabaseServer } from '@/lib/supabase/server';
+import { eur, num, dateNl } from '@/lib/format';
+import { TeamHeader, scoreClass } from '../components';
+
+export const dynamic = 'force-dynamic';
+
+const PRIO: Record<string, number> = { kritiek: 0, hoog: 1, middel: 2, laag: 3 };
+
+export default async function TeamOverview() {
+  const me = await requireTeam();
+  const sb = supabaseServer();
+  const monthStart = new Date(); monthStart.setDate(1); monthStart.setHours(0, 0, 0, 0);
+
+  const [{ data: accounts }, { data: cards }, { data: stats }, { data: applied }, { data: lastRun }] = await Promise.all([
+    sb.from('accounts').select('*').order('naam'),
+    sb.from('action_cards').select('id,account_id,prio,title,impact_value,created_at').eq('status', 'open'),
+    sb.from('campaign_stats').select('account_id,cost30,conv30,value30'),
+    sb.from('changelog').select('id').gte('applied_at', monthStart.toISOString()),
+    sb.from('runs').select('finished_at,accounts_done').order('started_at', { ascending: false }).limit(1)
+  ]);
+
+  const accs = accounts ?? [];
+  const open = cards ?? [];
+  const byAcc = new Map<string, typeof open>();
+  open.forEach((c) => byAcc.set(c.account_id, [...(byAcc.get(c.account_id) ?? []), c]));
+  const totals = new Map<string, { cost: number; conv: number; value: number }>();
+  (stats ?? []).forEach((s) => {
+    const t = totals.get(s.account_id) ?? { cost: 0, conv: 0, value: 0 };
+    t.cost += Number(s.cost30); t.conv += Number(s.conv30); t.value += Number(s.value30);
+    totals.set(s.account_id, t);
+  });
+
+  const rows = accs.map((a) => {
+    const list = (byAcc.get(a.id) ?? []).sort((x, y) => PRIO[x.prio] - PRIO[y.prio] || Number(y.impact_value) - Number(x.impact_value));
+    const pot = list.reduce((s, c) => s + Number(c.impact_value || 0), 0);
+    const t = totals.get(a.id);
+    return { a, list, pot, t };
+  }).sort((x, y) => {
+    const px = x.list[0] ? PRIO[x.list[0].prio] : 9, py = y.list[0] ? PRIO[y.list[0].prio] : 9;
+    return px - py || y.pot - x.pot;
+  });
+
+  const kritiek = open.filter((c) => c.prio === 'kritiek').length;
+  const potTotal = rows.reduce((s, r) => s + (r.a.model === 'ecommerce' ? r.pot : 0), 0);
+  const intern = accs.filter((a) => a.bron === 'intern').length;
+  const recent = open.filter((c) => Date.now() - new Date(c.created_at).getTime() < 36 * 3600 * 1000 && (c.prio === 'kritiek' || c.prio === 'hoog')).slice(0, 6);
+  const naamOf = (id: string) => accs.find((a) => a.id === id)?.naam ?? '';
+  const run = lastRun?.[0];
+
+  return (
+    <>
+      <TeamHeader active="overzicht" />
+      <main className="wrap">
+        <div>
+          <p className="eyebrow">{run?.finished_at ? `Laatste run ${dateNl(run.finished_at)} · ${run.accounts_done} accounts` : 'Nog geen nachtrun gedraaid'}</p>
+          <h1 className="h1">Goedemorgen{me.naam ? ` ${me.naam}` : ''}, er liggen {open.length} acties klaar</h1>
+        </div>
+
+        <section className="grid g4" aria-label="Kerncijfers">
+          <div className="card"><div className="stat-label">Accounts in de motor</div><div className="stat">{accs.length}</div><div className="small">{intern} intern · {accs.length - intern} extern</div></div>
+          <div className="card"><div className="stat-label">Open acties</div><div className="stat">{open.length}</div><div className="small">{kritiek} kritiek</div></div>
+          <div className="card dark"><div className="stat-label">Potentiële extra brutowinst</div><div className="stat" style={{ color: 'var(--orange)' }}>{eur(potTotal)} <span style={{ fontSize: 15, color: '#c9cfdb' }}>/ mnd</span></div><div className="small" style={{ color: '#c9cfdb' }}>e-commerce, berekend op marge per klant</div></div>
+          <div className="card"><div className="stat-label">Doorgevoerd deze maand</div><div className="stat s-green">{applied?.length ?? 0}</div><div className="small">gemeten na 14 dagen</div></div>
+        </section>
+
+        <section className="row" style={{ alignItems: 'flex-start', gap: 20 }}>
+          <div style={{ flex: '999 1 680px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <h2 style={{ fontSize: 20 }}>Klanten op prioriteit</h2>
+            {rows.length === 0 ? (
+              <div className="card">Nog geen accounts. <Link href="/team/accounts/new">Voeg je eerste account toe</Link>.</div>
+            ) : (
+              <div className="scroll">
+                <table className="t">
+                  <thead>
+                    <tr>
+                      <th scope="col" style={{ width: '24%' }}>Klant</th>
+                      <th scope="col" style={{ width: '10%' }}>Bron</th>
+                      <th scope="col" style={{ width: '8%' }}>Score</th>
+                      <th scope="col" style={{ width: '8%' }}>Acties</th>
+                      <th scope="col" style={{ width: '26%' }}>Hoogste prioriteit</th>
+                      <th scope="col" style={{ width: '13%' }}>30 dagen</th>
+                      <th scope="col" style={{ width: '11%' }}>Potentieel</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map(({ a, list, pot, t }) => {
+                      const be = a.marge ? 1 / Number(a.marge) : null;
+                      const perf = !t ? '–' : a.model === 'ecommerce'
+                        ? `ROAS ${num(t.cost ? t.value / t.cost : 0)}${be ? ` / ${num(be)}` : ''}`
+                        : `CPA ${t.conv ? eur(t.cost / t.conv) : '–'}${a.target_cpa ? ` / ${eur(Number(a.target_cpa))}` : ''}`;
+                      return (
+                        <tr key={a.id}>
+                          <th scope="row">
+                            <Link href={`/team/accounts/${a.id}`} style={{ fontWeight: 700 }}>{a.naam}</Link>
+                            <div className="small" style={{ fontWeight: 400 }}>{a.model === 'ecommerce' ? 'E-commerce' : 'Leadgen'}
+                              {a.status === 'pending' && <> · <span className="s-amber">wacht op akkoord</span></>}
+                              {a.status === 'refused' && <> · <span className="s-red">uitnodiging geweigerd</span></>}
+                              {a.last_error && <> · <span className="s-red">sync fout</span></>}
+                            </div>
+                          </th>
+                          <td><span className={`pill ${a.bron === 'extern' ? 'ext' : ''}`}>{a.bron === 'extern' ? 'Extern' : 'Intern'}</span></td>
+                          <td><strong className={scoreClass(a.score)}>{a.score ?? '–'}</strong></td>
+                          <td>{list.length}</td>
+                          <td>{list[0] ? <><span className={`pill ${list[0].prio}`} style={{ marginRight: 6 }}>{list[0].prio}</span>{list[0].title}</> : <span className="small">Geen open acties</span>}</td>
+                          <td>{perf}</td>
+                          <td><strong>{a.model === 'ecommerce' ? eur(pot) : '–'}</strong></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <aside style={{ flex: '1 1 320px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <h2 style={{ fontSize: 18 }}>Nieuw gevonden</h2>
+              {recent.length === 0 && <span className="small">Geen nieuwe kritieke of hoge acties in de laatste 36 uur.</span>}
+              {recent.map((c) => (
+                <div key={c.id} style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+                  <span style={{ width: 10, height: 10, borderRadius: '50%', background: c.prio === 'kritiek' ? 'var(--red)' : 'var(--orange)', marginTop: 5, flex: 'none' }} />
+                  <Link href={`/team/accounts/${c.account_id}#kaarten`} style={{ fontSize: 14, lineHeight: 1.45, textDecoration: 'none' }}><strong>{naamOf(c.account_id)}</strong><br />{c.title}</Link>
+                </div>
+              ))}
+            </div>
+          </aside>
+        </section>
+      </main>
+    </>
+  );
+}

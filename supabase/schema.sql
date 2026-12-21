@@ -1,0 +1,201 @@
+-- Optimizer fase 1: schema, rollen en RLS
+-- Draai dit in één keer in de Supabase SQL editor.
+
+create extension if not exists pgcrypto;
+
+-- Profielen en rollen ---------------------------------------------------------
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  email text,
+  naam text,
+  role text not null default 'client' check (role in ('admin','team','client')),
+  created_at timestamptz not null default now()
+);
+
+create or replace function public.handle_new_user()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.profiles (id, email) values (new.id, new.email)
+  on conflict (id) do nothing;
+  return new;
+end $$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+create or replace function public.is_team()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.profiles where id = auth.uid() and role in ('admin','team'));
+$$;
+
+create or replace function public.is_admin()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.profiles where id = auth.uid() and role = 'admin');
+$$;
+
+-- Accounts --------------------------------------------------------------------
+create table if not exists public.accounts (
+  id uuid primary key default gen_random_uuid(),
+  customer_id text not null unique,            -- zonder streepjes
+  naam text not null,
+  bron text not null default 'intern' check (bron in ('intern','extern')),
+  model text not null default 'ecommerce' check (model in ('ecommerce','leadgen')),
+  status text not null default 'active' check (status in ('pending','active','paused','refused')),
+  link_resource text,
+  currency text default 'EUR',
+  marge numeric,                               -- 0,38 = 38%
+  budget_maand numeric,
+  target_roas numeric,                         -- 4 = 400%
+  target_cpa numeric,
+  score int,
+  last_synced_at timestamptz,
+  last_error text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.account_members (
+  account_id uuid references public.accounts(id) on delete cascade,
+  user_id uuid references auth.users(id) on delete cascade,
+  primary key (account_id, user_id)
+);
+
+create or replace function public.can_see_account(a uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.is_team() or exists (
+    select 1 from public.account_members m where m.account_id = a and m.user_id = auth.uid()
+  );
+$$;
+
+-- Ruwe data per sync (wordt per run vervangen) --------------------------------
+create table if not exists public.campaign_stats (
+  account_id uuid references public.accounts(id) on delete cascade,
+  campaign_id text not null,
+  name text,
+  channel text,
+  status text,
+  bidding text,
+  target_roas numeric,
+  target_cpa numeric,
+  budget_daily numeric,
+  cost30 numeric, conv30 numeric, value30 numeric, clicks30 numeric, impr30 numeric,
+  cost14 numeric, conv14 numeric, value14 numeric,
+  budget_lost_is numeric,
+  search_is numeric,
+  updated_at timestamptz default now(),
+  primary key (account_id, campaign_id)
+);
+
+create table if not exists public.daily_stats (
+  account_id uuid references public.accounts(id) on delete cascade,
+  campaign_id text not null,
+  date date not null,
+  cost numeric, conv numeric, value numeric, impr numeric,
+  primary key (account_id, campaign_id, date)
+);
+
+create table if not exists public.conversion_actions (
+  account_id uuid references public.accounts(id) on delete cascade,
+  resource text not null,
+  name text,
+  category text,
+  primary_for_goal boolean,
+  primary key (account_id, resource)
+);
+
+-- Actiekaarten ----------------------------------------------------------------
+create table if not exists public.action_cards (
+  id uuid primary key default gen_random_uuid(),
+  account_id uuid not null references public.accounts(id) on delete cascade,
+  fingerprint text not null,
+  detector text not null,
+  module text not null,
+  prio text not null check (prio in ('kritiek','hoog','middel','laag')),
+  campaign_id text,
+  campaign_name text,
+  title text not null,
+  why_team text not null,
+  title_client text,
+  why_client text,
+  change_text text,
+  change jsonb,
+  sop_ref text,
+  impact_value numeric default 0,
+  impact_label text,
+  confidence text check (confidence in ('hoog','middel','laag')),
+  status text not null default 'open' check (status in ('open','approved','applied','rejected','expired')),
+  decided_by uuid references auth.users(id),
+  decided_at timestamptz,
+  reject_reason text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists action_cards_account_status on public.action_cards (account_id, status);
+create unique index if not exists action_cards_open_fp on public.action_cards (account_id, fingerprint) where status = 'open';
+
+create table if not exists public.changelog (
+  id uuid primary key default gen_random_uuid(),
+  account_id uuid not null references public.accounts(id) on delete cascade,
+  card_id uuid references public.action_cards(id) on delete set null,
+  description text not null,
+  applied_by uuid references auth.users(id),
+  applied_at timestamptz not null default now(),
+  measure_at date,
+  baseline jsonb,
+  result jsonb,
+  verdict text
+);
+
+create table if not exists public.runs (
+  id uuid primary key default gen_random_uuid(),
+  started_at timestamptz not null default now(),
+  finished_at timestamptz,
+  accounts_done int default 0,
+  errors jsonb
+);
+
+-- RLS -------------------------------------------------------------------------
+alter table public.profiles enable row level security;
+alter table public.accounts enable row level security;
+alter table public.account_members enable row level security;
+alter table public.campaign_stats enable row level security;
+alter table public.daily_stats enable row level security;
+alter table public.conversion_actions enable row level security;
+alter table public.action_cards enable row level security;
+alter table public.changelog enable row level security;
+alter table public.runs enable row level security;
+
+drop policy if exists p_profiles_self on public.profiles;
+create policy p_profiles_self on public.profiles for select using (id = auth.uid() or public.is_team());
+drop policy if exists p_profiles_admin on public.profiles;
+create policy p_profiles_admin on public.profiles for update using (public.is_admin());
+
+drop policy if exists p_accounts_read on public.accounts;
+create policy p_accounts_read on public.accounts for select using (public.can_see_account(id));
+drop policy if exists p_accounts_write on public.accounts;
+create policy p_accounts_write on public.accounts for all using (public.is_team()) with check (public.is_team());
+
+drop policy if exists p_members_read on public.account_members;
+create policy p_members_read on public.account_members for select using (user_id = auth.uid() or public.is_team());
+drop policy if exists p_members_write on public.account_members;
+create policy p_members_write on public.account_members for all using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists p_campaign_stats on public.campaign_stats;
+create policy p_campaign_stats on public.campaign_stats for select using (public.is_team());
+drop policy if exists p_daily_stats on public.daily_stats;
+create policy p_daily_stats on public.daily_stats for select using (public.can_see_account(account_id));
+drop policy if exists p_conv on public.conversion_actions;
+create policy p_conv on public.conversion_actions for select using (public.is_team());
+
+drop policy if exists p_cards_read on public.action_cards;
+create policy p_cards_read on public.action_cards for select using (public.can_see_account(account_id));
+drop policy if exists p_cards_write on public.action_cards;
+create policy p_cards_write on public.action_cards for update using (public.is_team()) with check (public.is_team());
+
+drop policy if exists p_changelog_read on public.changelog;
+create policy p_changelog_read on public.changelog for select using (public.can_see_account(account_id));
+drop policy if exists p_changelog_write on public.changelog;
+create policy p_changelog_write on public.changelog for insert with check (public.is_team());
+
+drop policy if exists p_runs on public.runs;
+create policy p_runs on public.runs for select using (public.is_team());

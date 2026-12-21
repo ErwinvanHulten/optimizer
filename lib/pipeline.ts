@@ -1,0 +1,101 @@
+import { supabaseAdmin } from './supabase/admin';
+import {
+  getCampaigns, getDaily, getSearchTerms, getNegativesAndKeywords, getConversionActions,
+  getMonthToDateCost, getLinkStatus, errorText
+} from './gads';
+import { runDetectors, scoreFrom, type Account, type Campaign } from './detectors';
+
+function amsterdamDates(days: number) {
+  const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Amsterdam', year: 'numeric', month: '2-digit', day: '2-digit' });
+  const today = new Date(fmt.format(new Date()) + 'T12:00:00Z');
+  const out: string[] = [];
+  for (let i = days; i >= 1; i--) out.push(new Date(today.getTime() - i * 86400000).toISOString().slice(0, 10));
+  return { today, dates: out };
+}
+
+// Externe accounts: kijk of de uitnodiging is geaccepteerd
+export async function refreshLinkStatus(accountId: string) {
+  const sb = supabaseAdmin();
+  const { data: acc } = await sb.from('accounts').select('id,customer_id,status').eq('id', accountId).single();
+  if (!acc) return null;
+  const status = await getLinkStatus(acc.customer_id);
+  const map: Record<string, string> = { ACTIVE: 'active', PENDING: 'pending', REFUSED: 'refused', CANCELED: 'refused', INACTIVE: 'refused' };
+  const next = status ? map[status] ?? acc.status : acc.status;
+  if (next !== acc.status) await sb.from('accounts').update({ status: next }).eq('id', acc.id);
+  return next;
+}
+
+export async function runAccount(accountId: string) {
+  const sb = supabaseAdmin();
+  const { data: acc, error } = await sb.from('accounts').select('*').eq('id', accountId).single();
+  if (error || !acc) throw new Error('Account niet gevonden');
+  if (acc.status === 'pending') {
+    const s = await refreshLinkStatus(acc.id);
+    if (s !== 'active') return { skipped: 'Uitnodiging nog niet geaccepteerd' };
+  }
+  const cid = acc.customer_id as string;
+  try {
+    const { today, dates } = amsterdamDates(30);
+    const d14 = new Set(dates.slice(-14));
+
+    const [rows, daily, searchTerms, negKw, conversions, mtdCost] = await Promise.all([
+      getCampaigns(cid), getDaily(cid), getSearchTerms(cid), getNegativesAndKeywords(cid), getConversionActions(cid), getMonthToDateCost(cid)
+    ]);
+
+    const campaigns: Campaign[] = rows.map((c) => {
+      const last = daily.filter((d) => d.campaign_id === c.campaign_id && d14.has(d.date));
+      return {
+        ...c,
+        cost14: last.reduce((s, d) => s + d.cost, 0),
+        conv14: last.reduce((s, d) => s + d.conv, 0),
+        value14: last.reduce((s, d) => s + d.value, 0)
+      };
+    });
+
+    // Ruwe data opslaan (vervangen per run)
+    await sb.from('campaign_stats').delete().eq('account_id', acc.id);
+    if (campaigns.length) await sb.from('campaign_stats').insert(campaigns.map((c) => ({ account_id: acc.id, ...c, updated_at: new Date().toISOString() })));
+    await sb.from('daily_stats').delete().eq('account_id', acc.id);
+    for (let i = 0; i < daily.length; i += 500) {
+      await sb.from('daily_stats').insert(daily.slice(i, i + 500).map((d) => ({ account_id: acc.id, ...d })));
+    }
+    await sb.from('conversion_actions').delete().eq('account_id', acc.id);
+    if (conversions.length) await sb.from('conversion_actions').insert(conversions.map((c) => ({ account_id: acc.id, ...c })));
+
+    // Detectoren
+    const account: Account = {
+      id: acc.id, naam: acc.naam, model: acc.model,
+      marge: acc.marge != null ? Number(acc.marge) : null,
+      budget_maand: acc.budget_maand != null ? Number(acc.budget_maand) : null,
+      target_roas: acc.target_roas != null ? Number(acc.target_roas) : null,
+      target_cpa: acc.target_cpa != null ? Number(acc.target_cpa) : null
+    };
+    const drafts = runDetectors({ account, campaigns, daily, searchTerms, negatives: negKw.negatives, keywords: negKw.keywords, conversions, mtdCost, today, dates });
+
+    // Kaarten bijwerken: open kaart met zelfde fingerprint updaten, onlangs besliste niet opnieuw tonen
+    const { data: existing } = await sb.from('action_cards').select('id,fingerprint,status,decided_at').eq('account_id', acc.id).in('status', ['open', 'applied', 'rejected', 'approved']);
+    const now = Date.now();
+    const recentDecided = new Set((existing ?? []).filter((c) => c.status !== 'open' && c.decided_at && now - new Date(c.decided_at).getTime() < 21 * 86400000).map((c) => c.fingerprint));
+    const openByFp = new Map((existing ?? []).filter((c) => c.status === 'open').map((c) => [c.fingerprint, c.id]));
+    const seen = new Set<string>();
+
+    for (const d of drafts) {
+      if (recentDecided.has(d.fingerprint)) continue;
+      seen.add(d.fingerprint);
+      const row = { ...d, account_id: acc.id, updated_at: new Date().toISOString() };
+      const id = openByFp.get(d.fingerprint);
+      if (id) await sb.from('action_cards').update(row).eq('id', id);
+      else await sb.from('action_cards').insert(row);
+    }
+    const stale = [...openByFp.entries()].filter(([fp]) => !seen.has(fp)).map(([, id]) => id);
+    if (stale.length) await sb.from('action_cards').update({ status: 'expired', updated_at: new Date().toISOString() }).in('id', stale);
+
+    const { data: openNow } = await sb.from('action_cards').select('prio').eq('account_id', acc.id).eq('status', 'open');
+    await sb.from('accounts').update({ score: scoreFrom(openNow ?? []), last_synced_at: new Date().toISOString(), last_error: null }).eq('id', acc.id);
+    return { cards: drafts.length };
+  } catch (e) {
+    const msg = errorText(e);
+    await sb.from('accounts').update({ last_error: msg.slice(0, 500), last_synced_at: new Date().toISOString() }).eq('id', acc.id);
+    throw new Error(msg);
+  }
+}

@@ -1,0 +1,33 @@
+import { NextResponse } from 'next/server';
+import { supabaseAdmin } from '@/lib/supabase/admin';
+import { runAccount } from '@/lib/pipeline';
+
+export const maxDuration = 300;
+export const dynamic = 'force-dynamic';
+
+// Draait elk uur tussen 01:00 en 05:00 UTC en pakt telkens de accounts die vandaag nog niet zijn bijgewerkt.
+export async function GET(req: Request) {
+  if (req.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
+    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  }
+  const sb = supabaseAdmin();
+  const since = new Date(Date.now() - 20 * 3600 * 1000).toISOString();
+  const { data: accounts } = await sb.from('accounts')
+    .select('id,naam,last_synced_at')
+    .in('status', ['active', 'pending'])
+    .or(`last_synced_at.is.null,last_synced_at.lt.${since}`)
+    .order('last_synced_at', { ascending: true, nullsFirst: true })
+    .limit(8);
+
+  const { data: run } = await sb.from('runs').insert({}).select('id').single();
+  const started = Date.now();
+  const errors: { account: string; error: string }[] = [];
+  let done = 0;
+  for (const a of accounts ?? []) {
+    if (Date.now() - started > 240_000) break; // ruimte houden binnen de limiet
+    try { await runAccount(a.id); done++; }
+    catch (e) { errors.push({ account: a.naam, error: (e as Error).message }); }
+  }
+  if (run) await sb.from('runs').update({ finished_at: new Date().toISOString(), accounts_done: done, errors }).eq('id', run.id);
+  return NextResponse.json({ done, errors });
+}
