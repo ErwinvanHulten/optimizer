@@ -7,7 +7,8 @@ import { supabaseServer } from '@/lib/supabase/server';
 import { cleanCid } from '@/lib/format';
 import { sendLinkInvite, getAccountInfo, errorText } from '@/lib/gads';
 import { runAccount, refreshLinkStatus } from '@/lib/pipeline';
-import { applyCard, revertChange } from '@/lib/automation';
+import { applyCard, applyChange, revertChange } from '@/lib/automation';
+import { supabaseAdmin } from '@/lib/supabase/admin';
 import { actionKeyFor, ACTION_INFO } from '@/lib/methodiek';
 
 const numOrNull = (v: FormDataEntryValue | null, div = 1) => {
@@ -69,8 +70,8 @@ export async function saveGoals(fd: FormData) {
     bron: String(fd.get('bron') || 'intern'),
     ...goalsFrom(fd)
   }).eq('id', id);
-  revalidatePath(`/team/accounts/${id}`);
-  redirect(`/team/accounts/${id}?m=saved`);
+  revalidatePath(`/team/accounts/${id}`, 'layout');
+  redirect(`/team/accounts/${id}/instellingen?m=saved`);
 }
 
 export async function analyseNow(fd: FormData) {
@@ -84,6 +85,7 @@ export async function analyseNow(fd: FormData) {
     redirect(`/team/accounts/${id}?e=` + encodeURIComponent((e as Error).message));
   }
   revalidatePath('/team');
+  revalidatePath(`/team/accounts/${id}`, 'layout');
   redirect(`/team/accounts/${id}?m=${msg}`);
 }
 
@@ -97,16 +99,12 @@ export async function checkLink(fd: FormData) {
   redirect(`/team/accounts/${id}?m=${s === 'active' ? 'linked' : 'pending'}`);
 }
 
-export async function decideCard(fd: FormData) {
-  const p = await requireTeam();
+async function decideCore(userId: string, id: string, decision: string, accountId: string, reason: string | null) {
   const sb = supabaseServer();
-  const id = String(fd.get('card_id'));
-  const decision = String(fd.get('decision'));
-  const accountId = String(fd.get('account_id'));
   const { data: card } = await sb.from('action_cards').select('*').eq('id', id).single();
-  if (!card || card.status !== 'open') redirect(`/team/accounts/${accountId}`);
+  if (!card || card.status !== 'open') return;
   if (decision === 'applied') {
-    await sb.from('action_cards').update({ status: 'applied', decided_by: p.id, decided_at: new Date().toISOString() }).eq('id', id);
+    await sb.from('action_cards').update({ status: 'applied', decided_by: userId, decided_at: new Date().toISOString() }).eq('id', id);
     // Baseline: laatste 14 dagen, van de campagne of van het hele account
     let baseline: Record<string, unknown> | null = null;
     if (card.campaign_id) {
@@ -120,16 +118,22 @@ export async function decideCard(fd: FormData) {
     }
     const measure = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
     await sb.from('changelog').insert({
-      account_id: accountId, card_id: id, description: card.title, applied_by: p.id, measure_at: measure, baseline,
+      account_id: accountId, card_id: id, description: card.title, applied_by: userId, measure_at: measure, baseline,
       source: 'manual', action_type: actionKeyFor(card), details: { ids: [card.campaign_id, card.change?.from, card.change?.to].filter(Boolean) }
     });
   } else {
     await sb.from('action_cards').update({
-      status: 'rejected', decided_by: p.id, decided_at: new Date().toISOString(),
-      reject_reason: String(fd.get('reason') || '').slice(0, 300) || null
+      status: 'rejected', decided_by: userId, decided_at: new Date().toISOString(),
+      reject_reason: reason?.slice(0, 300) || null
     }).eq('id', id);
   }
-  revalidatePath(`/team/accounts/${accountId}`);
+}
+
+export async function decideCard(fd: FormData) {
+  const p = await requireTeam();
+  const accountId = String(fd.get('account_id'));
+  await decideCore(p.id, String(fd.get('card_id')), String(fd.get('decision')), accountId, String(fd.get('reason') || '') || null);
+  revalidatePath(`/team/accounts/${accountId}`, 'layout');
   revalidatePath('/team');
   redirect(`/team/accounts/${accountId}#kaarten`);
 }
@@ -145,8 +149,8 @@ export async function toggleChecklist(fd: FormData) {
   } else {
     await sb.from('checklist_checks').upsert({ account_id: accountId, period, item_key: key, checked_by: p.id, checked_at: new Date().toISOString() });
   }
-  revalidatePath(`/team/accounts/${accountId}`);
-  redirect(`/team/accounts/${accountId}#checklist`);
+  revalidatePath(`/team/accounts/${accountId}`, 'layout');
+  redirect(`/team/accounts/${accountId}/todos#checklist`);
 }
 
 export async function applyCardAction(fd: FormData) {
@@ -154,7 +158,7 @@ export async function applyCardAction(fd: FormData) {
   const accountId = String(fd.get('account_id'));
   try { await applyCard(String(fd.get('card_id')), 'app', p.id); }
   catch (e) { redirect(`/team/accounts/${accountId}?e=` + encodeURIComponent(errorText(e)) + '#kaarten'); }
-  revalidatePath(`/team/accounts/${accountId}`);
+  revalidatePath(`/team/accounts/${accountId}`, 'layout');
   redirect(`/team/accounts/${accountId}?m=applied#kaarten`);
 }
 
@@ -163,7 +167,7 @@ export async function revertAction(fd: FormData) {
   const accountId = String(fd.get('account_id'));
   try { await revertChange(String(fd.get('changelog_id')), p.id); }
   catch (e) { redirect(`/team/accounts/${accountId}?e=` + encodeURIComponent(errorText(e)) + '#logboek'); }
-  revalidatePath(`/team/accounts/${accountId}`);
+  revalidatePath(`/team/accounts/${accountId}`, 'layout');
   redirect(`/team/accounts/${accountId}?m=reverted#logboek`);
 }
 
@@ -174,6 +178,100 @@ export async function saveAutomation(fd: FormData) {
   await sb.from('accounts').update({ automation_enabled: fd.get('automation_enabled') === 'on' }).eq('id', accountId);
   const autoKeys = Object.entries(ACTION_INFO).filter(([, v]) => v.tier === 'auto').map(([k]) => k);
   await sb.from('account_automation').upsert(autoKeys.map((k) => ({ account_id: accountId, action_key: k, enabled: fd.get(`a_${k}`) === 'on' })));
-  revalidatePath(`/team/accounts/${accountId}`);
-  redirect(`/team/accounts/${accountId}?m=automation#automatisering`);
+  revalidatePath(`/team/accounts/${accountId}`, 'layout');
+  redirect(`/team/accounts/${accountId}/instellingen?m=automation`);
+}
+
+// Acties zonder herladen: geven een resultaat terug dat de knop direct toont
+export type InlineResult = { ok: boolean; message: string };
+const fail = (e: unknown): InlineResult => ({ ok: false, message: errorText(e) });
+const refresh = (accountId: string) => { revalidatePath(`/team/accounts/${accountId}`, 'layout'); revalidatePath('/team'); };
+
+export async function applyInline(cardId: string, accountId: string): Promise<InlineResult> {
+  const p = await requireTeam();
+  try { const r = await applyCard(cardId, 'app', p.id); refresh(accountId); return { ok: true, message: r.description }; }
+  catch (e) { return fail(e); }
+}
+
+export async function decideInline(cardId: string, accountId: string, decision: 'applied' | 'rejected', reason?: string): Promise<InlineResult> {
+  const p = await requireTeam();
+  try { await decideCore(p.id, cardId, decision, accountId, reason ?? (decision === 'rejected' ? null : null)); refresh(accountId); return { ok: true, message: decision === 'applied' ? 'Gemarkeerd als gedaan' : 'Afgewezen' }; }
+  catch (e) { return fail(e); }
+}
+
+export async function skipInline(cardId: string, accountId: string): Promise<InlineResult> {
+  const p = await requireTeam();
+  try { await decideCore(p.id, cardId, 'rejected', accountId, 'Overgeslagen in de wachtrij'); refresh(accountId); return { ok: true, message: 'Overgeslagen, komt 21 dagen niet terug' }; }
+  catch (e) { return fail(e); }
+}
+
+export async function revertInline(changelogId: string, accountId: string): Promise<InlineResult> {
+  const p = await requireTeam();
+  try { await revertChange(changelogId, p.id); refresh(accountId); return { ok: true, message: 'Teruggedraaid in Google Ads' }; }
+  catch (e) { return fail(e); }
+}
+
+export async function setAutomationInline(accountId: string, on: boolean): Promise<InlineResult> {
+  await requireTeam();
+  try { await supabaseServer().from('accounts').update({ automation_enabled: on }).eq('id', accountId); refresh(accountId); return { ok: true, message: on ? 'Automatisch doorvoeren staat aan' : 'Automatisch doorvoeren staat uit' }; }
+  catch (e) { return fail(e); }
+}
+
+// Zoektermen: geselecteerde combinaties uitsluiten, niet geselecteerde onthouden als "houden"
+export async function excludeNgramsInline(accountId: string, cardId: string | null, selected: string[], keep: string[], extra: string[]): Promise<InlineResult> {
+  const p = await requireTeam();
+  const sb = supabaseAdmin();
+  try {
+    const clean = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
+    const extras = [...new Set(extra.map(clean).filter((w) => w.length >= 2))];
+    let ngrams: any[] = [];
+    let card: any = null;
+    if (cardId) {
+      const { data } = await sb.from('action_cards').select('*').eq('id', cardId).single();
+      if (!data || data.status !== 'open') throw new Error('Deze lijst is al verwerkt. Ververs de pagina.');
+      card = data;
+      ngrams = (data.change?.ngrams ?? []).filter((g: any) => selected.includes(g.ngram));
+    }
+    ngrams = [...ngrams, ...extras.filter((w) => !ngrams.some((g) => g.ngram === w)).map((w) => ({ ngram: w, cost: 0, terms: [] }))];
+    let message = '';
+    if (ngrams.length) {
+      const change = { type: 'ngram_negatives', match: 'PHRASE', list: 'Niet converterend (N-gram)', ngrams };
+      const r = card
+        ? await applyChange({ ...card, change }, 'ngram', 'app', p.id, { skipSafety: true })
+        : await applyChange({ id: null, account_id: accountId, detector: 'ngram_waste', fingerprint: 'searchterms:manual', campaign_id: null, change }, 'ngram', 'app', p.id, { skipSafety: true });
+      message = r.description;
+    } else if (card) {
+      await sb.from('action_cards').update({ status: 'rejected', decided_by: p.id, decided_at: new Date().toISOString(), reject_reason: 'Alle combinaties bewust gehouden' }).eq('id', card.id);
+      message = 'Niets uitgesloten. De combinaties worden 90 dagen niet opnieuw voorgesteld.';
+    }
+    const now = new Date().toISOString();
+    const rows = [
+      ...ngrams.map((g) => ({ account_id: accountId, ngram: g.ngram, decision: 'exclude', decided_by: p.id, decided_at: now })),
+      ...keep.map((k) => ({ account_id: accountId, ngram: k, decision: 'keep', decided_by: p.id, decided_at: now }))
+    ];
+    if (rows.length) await sb.from('ngram_decisions').upsert(rows);
+    refresh(accountId);
+    return { ok: true, message: message || 'Opgeslagen' };
+  } catch (e) { return fail(e); }
+}
+
+// Basis op orde: één punt doorvoeren (de client roept dit punt voor punt aan, zodat je ze live ziet afvinken)
+export async function basisApplyInline(cardId: string, accountId: string): Promise<InlineResult> {
+  const p = await requireTeam();
+  try {
+    const sb = supabaseAdmin();
+    const { data: card } = await sb.from('action_cards').select('*').eq('id', cardId).single();
+    if (!card || card.status !== 'open') return { ok: true, message: 'Stond al goed' };
+    const key = actionKeyFor(card);
+    if (!key) throw new Error('Dit punt kan niet automatisch');
+    const r = await applyChange(card, key, 'app', p.id, { skipSafety: true });
+    return { ok: true, message: r.description };
+  } catch (e) { return fail(e); }
+}
+
+export async function basisFinishInline(accountId: string): Promise<InlineResult> {
+  await requireTeam();
+  await supabaseAdmin().from('accounts').update({ basis_done_at: new Date().toISOString() }).eq('id', accountId);
+  refresh(accountId);
+  return { ok: true, message: 'Basis op orde' };
 }

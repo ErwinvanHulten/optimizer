@@ -1,6 +1,15 @@
 {
   "crons": [
-    { "path": "/api/cron/sync", "schedule": "*/20 1-5 * * *" },
-    { "path": "/api/cron/pulse", "schedule": "7 6-21 * * *" }
+    {
+      "path": "/api/cron/sync",
+      "schedule": "*/20 1-5 * * *"
+    },
+    {
+      "path": "/api/cron/pulse",
+      "schedule": "7 6-21 * * *"
+    }
+  ],
+  "regions": [
+    "dub1"
   ]
 }

@@ -1,0 +1,59 @@
+import { supabaseServer } from '@/lib/supabase/server';
+import { ACTION_INFO } from '@/lib/methodiek';
+import { MAX_AUTO_PER_NIGHT } from '@/lib/automation';
+import { saveGoals, saveAutomation } from '../../../actions';
+import { Flash } from '../shared';
+
+export const dynamic = 'force-dynamic';
+
+export default async function Instellingen({ params, searchParams }: { params: { id: string }; searchParams: { m?: string; e?: string } }) {
+  const sb = supabaseServer();
+  const [{ data: a }, { data: prefs }] = await Promise.all([
+    sb.from('accounts').select('*').eq('id', params.id).single(),
+    sb.from('account_automation').select('action_key,enabled').eq('account_id', params.id)
+  ]);
+  if (!a) return null;
+  const marge = a.marge != null ? Number(a.marge) : null;
+  const disabledAuto = new Set((prefs ?? []).filter((p) => !p.enabled).map((p) => p.action_key));
+  const autoKeys = Object.entries(ACTION_INFO).filter(([, v]) => v.tier === 'auto');
+
+  return (
+    <>
+      <Flash sp={searchParams} />
+      <section className="row" style={{ alignItems: 'flex-start', gap: 20 }}>
+        <form action={saveGoals} className="card" style={{ flex: '1 1 360px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <h2 style={{ fontSize: 18 }}>Doelstelling klant</h2>
+            <input type="hidden" name="id" value={a.id} />
+            <div className="field"><label htmlFor="naam">Naam</label><input id="naam" name="naam" defaultValue={a.naam} /></div>
+            <div className="grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }}>
+              <div className="field"><label htmlFor="model">Type</label><select id="model" name="model" defaultValue={a.model}><option value="ecommerce">E-commerce</option><option value="leadgen">Leadgen</option></select></div>
+              <div className="field"><label htmlFor="bron">Bron</label><select id="bron" name="bron" defaultValue={a.bron}><option value="intern">Intern</option><option value="extern">Extern</option></select></div>
+              <div className="field"><label htmlFor="marge">Marge (%)</label><input id="marge" name="marge" inputMode="decimal" defaultValue={marge != null ? String(Math.round(marge * 1000) / 10) : ''} /></div>
+              <div className="field"><label htmlFor="budget_maand">Budget / maand (€)</label><input id="budget_maand" name="budget_maand" inputMode="decimal" defaultValue={a.budget_maand ?? ''} /></div>
+              <div className="field"><label htmlFor="target_roas">Target ROAS (%)</label><input id="target_roas" name="target_roas" inputMode="decimal" defaultValue={a.target_roas != null ? String(Math.round(Number(a.target_roas) * 100)) : ''} /></div>
+              <div className="field"><label htmlFor="target_cpa">Target CPA (€)</label><input id="target_cpa" name="target_cpa" inputMode="decimal" defaultValue={a.target_cpa ?? ''} /></div>
+            </div>
+            <div className="field"><label htmlFor="brand_terms">Merktermen (komma gescheiden)</label><input id="brand_terms" name="brand_terms" placeholder="merknaam, merknaam.nl, oude naam" defaultValue={a.brand_terms ?? ''} /></div>
+            <button className="btn navy" type="submit" style={{ alignSelf: 'flex-start' }}>Opslaan</button>
+          </form>
+
+        <form action={saveAutomation} className="card" style={{ flex: '1 1 360px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <input type="hidden" name="account_id" value={a.id} />
+          <h2 style={{ fontSize: 18 }}>Automatisch doorvoeren</h2>
+          <label className="row" style={{ gap: 8, fontWeight: 700 }}>
+            <input type="checkbox" name="automation_enabled" defaultChecked={a.automation_enabled} style={{ width: 20, height: 20 }} /> Aan voor dit account
+          </label>
+          <p className="small" style={{ margin: 0 }}>Welke acties de nachtrun zelf mag doen. Maximaal {MAX_AUTO_PER_NIGHT} per nacht, elke wijziging is terug te draaien.</p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {autoKeys.map(([k, v]) => (
+              <label key={k} className="row" style={{ gap: 10, fontSize: 14, border: '1px solid var(--line)', borderRadius: 10, padding: '10px 12px' }}>
+                <input type="checkbox" name={`a_${k}`} defaultChecked={!disabledAuto.has(k)} style={{ width: 18, height: 18 }} /> {v.label}
+              </label>
+            ))}
+          </div>
+          <button className="btn navy" type="submit" style={{ alignSelf: 'flex-start' }}>Opslaan</button>
+        </form>
+      </section>
+    </>
+  );
+}

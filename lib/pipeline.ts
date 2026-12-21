@@ -49,6 +49,8 @@ export async function runAccount(accountId: string) {
     const d14 = new Set(dates.slice(-14));
 
     const brandTerms = parseBrandTerms(acc.brand_terms);
+    const { data: keptRows } = await sb.from('ngram_decisions').select('ngram').eq('account_id', acc.id).eq('decision', 'keep').gte('decided_at', new Date(Date.now() - 90 * 86400000).toISOString());
+    const keepNgrams = (keptRows ?? []).map((r) => String(r.ngram));
     const [rows, daily, searchTerms, negKw, conversions, mtdCost, settings] = await Promise.all([
       getCampaigns(cid), getDaily(cid), getSearchTerms(cid), getNegativesAndKeywords(cid), getConversionActions(cid), getMonthToDateCost(cid),
       getSettings(cid, brandTerms)
@@ -103,7 +105,7 @@ export async function runAccount(accountId: string) {
     }
 
     const drafts = [
-      ...runDetectors({ account, campaigns, daily, searchTerms, negatives: negKw.negatives, keywords: negKw.keywords, conversions, mtdCost, today, dates, brandTerms }),
+      ...runDetectors({ account, campaigns, daily, searchTerms, negatives: negKw.negatives, keywords: negKw.keywords, conversions, mtdCost, today, dates, brandTerms, keepNgrams }),
       ...runSettingsChecks({ account, campaigns, s: settings, brandTerms, negatives: negKw.negatives, keywords: negKw.keywords, learningDays })
     ].map((d) => ({ ...d, sop_url: d.sop_url ?? methodiekFor(d.detector)?.url ?? null }));
 

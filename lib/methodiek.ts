@@ -130,3 +130,24 @@ export function orderCards<T extends { prio: string; detector: string; impact_va
     return Number(b.impact_value || 0) * (CONF[b.confidence ?? 'middel'] ?? 0.7) - Number(a.impact_value || 0) * (CONF[a.confidence ?? 'middel'] ?? 0.7);
   });
 }
+
+// Basis op orde: wat op dag 1 van de onboarding goed moet staan
+export const BASIS_AUTO: ActionKey[] = ['apps', 'display_off', 'geo', 'pmax_automation', 'rotation', 'brand_negatives'];
+export const BASIS_MANUAL: { detector: string; fingerprint?: string }[] = [
+  { detector: 'no_placement_exclusions' }, { detector: 'auto_applied' }, { detector: 'extensions' },
+  { detector: 'pmax_brand_exclusion' }, { detector: 'brand_campaign_missing', fingerprint: 'settings:brand_campaign' }
+];
+export function basisKind(card: { detector: string; fingerprint: string; change?: any }): 'auto' | 'manual' | null {
+  const k = actionKeyFor(card);
+  if (k && BASIS_AUTO.includes(k)) return 'auto';
+  if (BASIS_MANUAL.some((m) => m.detector === card.detector && (!m.fingerprint || m.fingerprint === card.fingerprint))) return 'manual';
+  return null;
+}
+export const BASIS_LABELS: Record<string, { label: string; uitleg: string }> = {
+  apps: { label: 'Mobiele apps uitsluiten', uitleg: 'Alle app categorieën uitsluiten op accountniveau, zodat er geen budget naar apps en games gaat.' },
+  display_off: { label: 'Display Netwerk uit op zoekcampagnes', uitleg: 'Zoekcampagnes alleen in Google zoeken laten draaien.' },
+  geo: { label: 'Locatie op Aanwezigheid', uitleg: 'Alleen mensen die echt in je doelgebied zijn, niet mensen die er interesse in tonen.' },
+  pmax_automation: { label: 'PMax asset automatisering uit', uitleg: 'Google mag niet zelf teksten en beelden verzinnen of URL\'s uitbreiden.' },
+  rotation: { label: 'Advertentierotatie op Optimaliseren', uitleg: 'Google toont de advertenties die het beste werken vaker.' },
+  brand_negatives: { label: 'Merkuitsluitingen in niet merk campagnes', uitleg: 'Merkzoekopdrachten gaan naar de merkcampagne, zodat de cijfers zuiver blijven.' }
+};

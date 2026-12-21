@@ -224,8 +224,10 @@ export async function revert(cid: string, undo: Undo) {
   }
 }
 
-// Doorvoeren: eerst proefrun, dan echt
+// Doorvoeren. Een mutatie zonder partial_failure is bij Google atomair: alles of niets.
+// Een proefrun voegt daarom alleen iets toe bij bod, budget en conversies, waar we vooraf willen weten of Google de waarde accepteert.
+const DRY_RUN: ActionKey[] = ['budget_shift', 'troas', 'tcpa', 'conversions'];
 export async function executeSafely(key: ActionKey, cid: string, card: Card, brandTerms: string[] = []) {
-  await execute(key, cid, card, true, brandTerms);
+  if (DRY_RUN.includes(key)) await execute(key, cid, card, true, brandTerms);
   return execute(key, cid, card, false, brandTerms);
 }

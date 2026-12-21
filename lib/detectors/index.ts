@@ -27,6 +27,7 @@ export type DetectorInput = {
   conversions: ConversionActionRow[]; mtdCost: number; today: Date;
   dates: string[]; // laatste 30 kalenderdagen t/m gisteren, oplopend
   brandTerms?: string[];
+  keepNgrams?: string[];   // combinaties die het team bewust houdt
 };
 
 // Drempels op één plek, zodat ze later in een Methodiek scherm kunnen
@@ -129,7 +130,7 @@ function ngrams(term: string) {
   return out;
 }
 
-function ngramWaste({ account, campaigns, searchTerms, negatives, keywords, brandTerms = [] }: DetectorInput): CardDraft[] {
+function ngramWaste({ account, campaigns, searchTerms, negatives, keywords, brandTerms = [], keepNgrams = [] }: DetectorInput): CardDraft[] {
   // Drempel volgens PPC OS: CPA accounts 2x target CPA, ROAS accounts 2x gemiddelde orderwaarde, zonder conversies
   const totConv = campaigns.reduce((s, c) => s + c.conv30, 0);
   const totValue = campaigns.reduce((s, c) => s + c.value30, 0);
@@ -164,7 +165,8 @@ function ngramWaste({ account, campaigns, searchTerms, negatives, keywords, bran
     }
   }
   const kw = [...keywords];
-  const blocked = (g: string) => negatives.has(g) || kw.some((k) => (' ' + k + ' ').includes(' ' + g + ' ')) || brandTerms.some((b) => g.includes(b) || b.includes(g));
+  const keep = new Set(keepNgrams.map((k) => k.toLowerCase()));
+  const blocked = (g: string) => keep.has(g) || negatives.has(g) || kw.some((k) => (' ' + k + ' ').includes(' ' + g + ' ')) || brandTerms.some((b) => g.includes(b) || b.includes(g));
   let cands = [...grams.entries()]
     .filter(([g, v]) => v.conv === 0 && !converting.has(g) && v.cost >= threshold && v.terms.length >= 3 && !blocked(g))
     .sort((a, b) => b[1].cost - a[1].cost);
@@ -186,7 +188,7 @@ function ngramWaste({ account, campaigns, searchTerms, negatives, keywords, bran
     title_client: 'Stoppen met zoekopdrachten die niets opleveren',
     why_client: `Zoekopdrachten met bepaalde woorden kostten de afgelopen maand samen ${eur(total)} zonder verkoop of aanvraag. We sluiten die woorden uit, zodat het budget naar betere zoekopdrachten gaat.`,
     change_text: `Gedeelde lijst "Niet converterend (N-gram)", matchtype woordgroep, koppelen aan alle zoek, Shopping en PMax campagnes\n${chosen.map(([g, v]) => `"${g}"   ${eur(v.cost)} · ${v.terms.length} zoektermen`).join('\n')}`,
-    change: { type: 'ngram_negatives', match: 'PHRASE', list: 'Niet converterend (N-gram)', ngrams: chosen.map(([g, v]) => ({ ngram: g, cost: Math.round(v.cost * 100) / 100, terms: v.terms.slice(0, 10) })) },
+    change: { type: 'ngram_negatives', match: 'PHRASE', list: 'Niet converterend (N-gram)', ngrams: chosen.map(([g, v]) => ({ ngram: g, cost: Math.round(v.cost * 100) / 100, clicks: v.terms.reduce((t, x) => t + (terms.get(x)?.clicks ?? 0), 0), terms: v.terms.map((x) => ({ term: x, cost: Math.round((terms.get(x)?.cost ?? 0) * 100) / 100, clicks: terms.get(x)?.clicks ?? 0 })).sort((a, b) => b.cost - a.cost).slice(0, 25), termCount: v.terms.length })) },
     sop_ref: 'SOP Run N-gram Analysis',
     impact_value: Math.round(saving), impact_label: `+ ${eur(saving)} winst / mnd`,
     confidence: 'hoog'

@@ -40,33 +40,43 @@ async function baselineFor(accountId: string, campaignId: string | null) {
   return { cost14: sum('cost14'), conv14: sum('conv14'), value14: sum('value14'), campaign_id: null };
 }
 
-// Eén kaart doorvoeren (door de app). source: 'auto' (nachtrun) of 'app' (knop Doorvoeren)
-export async function applyCard(cardId: string, source: 'auto' | 'app', userId: string | null) {
+type CardLike = { id: string | null; account_id: string; detector: string; fingerprint: string; campaign_id: string | null; change: any };
+
+// Kern: een wijziging doorvoeren, loggen in changelog en live feed
+export async function applyChange(card: CardLike, key: ActionKey, source: 'auto' | 'app', userId: string | null, opts: { skipSafety?: boolean } = {}) {
   const sb = supabaseAdmin();
-  const { data: card } = await sb.from('action_cards').select('*').eq('id', cardId).single();
-  if (!card || card.status !== 'open') throw new Error('Kaart is niet meer open');
-  const key = actionKeyFor(card);
-  if (!key) throw new Error('Deze kaart kan niet automatisch worden doorgevoerd');
   const { data: acc } = await sb.from('accounts').select('id,customer_id,brand_terms').eq('id', card.account_id).single();
   if (!acc) throw new Error('Account niet gevonden');
-  const block = await safetyBlock(acc.id, key, card);
-  if (block) throw new Error(`Niet doorgevoerd: ${block}`);
-
+  if (!opts.skipSafety) {
+    const block = await safetyBlock(acc.id, key, card);
+    if (block) throw new Error(`Niet doorgevoerd: ${block}`);
+  }
   const baseline = await baselineFor(acc.id, card.campaign_id);
-  const result = await executeSafely(key, acc.customer_id, card, parseBrand(acc.brand_terms));
+  const result = await executeSafely(key, acc.customer_id, { ...card, id: card.id ?? 'handmatig' }, parseBrand(acc.brand_terms));
   const now = new Date().toISOString();
-  await sb.from('action_cards').update({ status: 'applied', decided_by: userId, decided_at: now }).eq('id', card.id);
+  if (card.id) await sb.from('action_cards').update({ status: 'applied', decided_by: userId, decided_at: now }).eq('id', card.id);
   await sb.from('changelog').insert({
     account_id: acc.id, card_id: card.id, description: result.description, applied_by: userId, applied_at: now,
     measure_at: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
     baseline, source, action_type: key, undo: result.undo, details: { ...(result.details ?? {}), ids: [card.campaign_id, card.change?.from, card.change?.to].filter(Boolean) }
   });
-  const blocked = key === 'ngram' ? (card.change?.ngrams ?? []).filter((g: any) => (result.details?.added as string[] | undefined)?.includes(String(g.ngram).toLowerCase()) ?? true).reduce((t: number, g: any) => t + Number(g.cost || 0), 0) : 0;
+  const added = result.details?.added as string[] | undefined;
+  const blocked = key === 'ngram' ? (card.change?.ngrams ?? []).filter((g: any) => added ? added.includes(String(g.ngram).toLowerCase()) : true).reduce((t: number, g: any) => t + Number(g.cost || 0), 0) : 0;
   await logEvent(acc.id, source === 'auto' ? 'auto' : 'doorgevoerd', result.description, {
     detail: blocked ? `Deze combinaties kostten de afgelopen 30 dagen samen ${Math.round(blocked)} euro zonder conversie` : undefined,
     amount: blocked || undefined, meta: { action: key, card: card.id }
   });
   return result;
+}
+
+// Eén kaart doorvoeren. source: 'auto' (nachtrun) of 'app' (knop Doorvoeren). change: optioneel een aangepaste selectie
+export async function applyCard(cardId: string, source: 'auto' | 'app', userId: string | null, change?: any) {
+  const sb = supabaseAdmin();
+  const { data: card } = await sb.from('action_cards').select('*').eq('id', cardId).single();
+  if (!card || card.status !== 'open') throw new Error('Deze actie is niet meer open. Ververs de pagina.');
+  const key = actionKeyFor(card);
+  if (!key) throw new Error('Deze kaart kan niet automatisch worden doorgevoerd');
+  return applyChange({ ...card, change: change ?? card.change }, key, source, userId);
 }
 
 export async function revertChange(changelogId: string, userId: string) {
