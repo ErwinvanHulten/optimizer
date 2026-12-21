@@ -55,6 +55,7 @@ export default async function NewAccount({ searchParams }: { searchParams: { e?:
             <div className="field"><label htmlFor="marge">Brutomarge (%)</label><input id="marge" name="marge" inputMode="decimal" placeholder="38" /></div>
             <div className="field"><label htmlFor="target_roas">Target ROAS (%)</label><input id="target_roas" name="target_roas" inputMode="decimal" placeholder="400" /></div>
             <div className="field"><label htmlFor="target_cpa">Target CPA (€, leadgen)</label><input id="target_cpa" name="target_cpa" inputMode="decimal" /></div>
+            <div className="field"><label htmlFor="brand_terms">Merktermen (komma gescheiden)</label><input id="brand_terms" name="brand_terms" placeholder="merknaam, merknaam.nl" /></div>
           </div>
           <div className="alert info">Zonder marge kan de motor geen break even ROAS en winst berekenen. Vul hem in voor e-commerce klanten.</div>
           <button className="btn navy" type="submit" style={{ alignSelf: 'flex-start' }}>Account toevoegen</button>

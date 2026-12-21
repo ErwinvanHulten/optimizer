@@ -18,6 +18,7 @@ export type CardDraft = {
   title: string; why_team: string; title_client?: string; why_client?: string;
   change_text?: string; change?: unknown; sop_ref: string;
   impact_value: number; impact_label: string; confidence: 'hoog' | 'middel' | 'laag';
+  sop_url?: string;
 };
 
 export type DetectorInput = {
@@ -25,6 +26,7 @@ export type DetectorInput = {
   searchTerms: SearchTermRow[]; negatives: Set<string>; keywords: Set<string>;
   conversions: ConversionActionRow[]; mtdCost: number; today: Date;
   dates: string[]; // laatste 30 kalenderdagen t/m gisteren, oplopend
+  brandTerms?: string[];
 };
 
 // Drempels op één plek, zodat ze later in een Methodiek scherm kunnen
@@ -113,31 +115,69 @@ function budgetReallocation({ account, campaigns }: DetectorInput): CardDraft[] 
   }];
 }
 
-// 2. Zoektermen die geld kosten zonder conversie --------------------------------
-function searchTermWaste({ account, campaigns, searchTerms, negatives, keywords }: DetectorInput): CardDraft[] {
+// 2. N-gram analyse: woordcombinaties die geld kosten zonder conversie -------
+// Volgens PPC OS: uitsluiten op prestaties via N-grams als woordgroep, nooit op een losse zoekterm.
+const STOP = new Set(['de', 'het', 'een', 'en', 'of', 'voor', 'van', 'in', 'met', 'op', 'te', 'aan', 'bij', 'naar', 'om', 'tot', 'uit', 'je', 'jouw', 'mijn', 'die', 'dat', 'is', 'the', 'for', 'and', 'to', 'a', 'of', 'in', 'der', 'die', 'das', 'und', 'mit', 'für']);
+function ngrams(term: string) {
+  const w = term.split(/\s+/).filter(Boolean);
+  const out = new Set<string>();
+  for (let n = 1; n <= 3; n++) for (let i = 0; i + n <= w.length; i++) {
+    const g = w.slice(i, i + n);
+    if (g.every((x) => STOP.has(x) || x.length < 2)) continue;
+    out.add(g.join(' '));
+  }
+  return out;
+}
+
+function ngramWaste({ account, campaigns, searchTerms, negatives, keywords, brandTerms = [] }: DetectorInput): CardDraft[] {
   const totCost = campaigns.reduce((s, c) => s + c.cost30, 0);
   const totConv = campaigns.reduce((s, c) => s + c.conv30, 0);
   const refCpa = account.model === 'leadgen' && account.target_cpa ? account.target_cpa : (totConv > 0 ? totCost / totConv : null);
-  if (!refCpa) return [];
-  const threshold = Math.max(RULES.termMinCost, refCpa * RULES.termCostFactor);
-  const waste = searchTerms
-    .filter((t) => t.conv === 0 && t.cost >= threshold && !negatives.has(t.term) && !keywords.has(t.term))
-    .sort((a, b) => b.cost - a.cost);
-  if (!waste.length) return [];
-  const total = waste.reduce((s, t) => s + t.cost, 0);
-  const shown = waste.slice(0, 12);
-  const lines = shown.map((t) => `[${t.term}]   exact · ${t.campaign_name} · ${eur(t.cost)}`);
-  if (waste.length > shown.length) lines.push(`+ ${waste.length - shown.length} andere termen`);
+  if (!refCpa || !searchTerms.length) return [];
+  const threshold = Math.max(15, refCpa * RULES.termCostFactor);
+
+  // zoektermen over campagnes heen samenvoegen
+  const terms = new Map<string, { cost: number; conv: number; clicks: number }>();
+  for (const t of searchTerms) {
+    const cur = terms.get(t.term) ?? { cost: 0, conv: 0, clicks: 0 };
+    cur.cost += t.cost; cur.conv += t.conv; cur.clicks += t.clicks;
+    terms.set(t.term, cur);
+  }
+  const grams = new Map<string, { cost: number; conv: number; terms: string[] }>();
+  const converting = new Set<string>();
+  for (const [term, m] of terms) {
+    for (const g of ngrams(term)) {
+      const cur = grams.get(g) ?? { cost: 0, conv: 0, terms: [] };
+      cur.cost += m.cost; cur.conv += m.conv; cur.terms.push(term);
+      grams.set(g, cur);
+      if (m.conv > 0) converting.add(g);
+    }
+  }
+  const kw = [...keywords];
+  const blocked = (g: string) => negatives.has(g) || kw.some((k) => (' ' + k + ' ').includes(' ' + g + ' ')) || brandTerms.some((b) => g.includes(b) || b.includes(g));
+  let cands = [...grams.entries()]
+    .filter(([g, v]) => v.conv === 0 && !converting.has(g) && v.cost >= threshold && v.terms.length >= 2 && !blocked(g))
+    .sort((a, b) => b[1].cost - a[1].cost);
+  // langere combinaties weglaten als een kortere ze al dekt
+  const chosen: [string, { cost: number; conv: number; terms: string[] }][] = [];
+  for (const c of cands) {
+    if (chosen.some(([g]) => (' ' + c[0] + ' ').includes(' ' + g + ' '))) continue;
+    chosen.push(c);
+    if (chosen.length >= 15) break;
+  }
+  if (!chosen.length) return [];
+  const covered = new Set(chosen.flatMap(([, v]) => v.terms));
+  const total = [...covered].reduce((s, t) => s + (terms.get(t)?.cost ?? 0), 0);
   const saving = total * 0.8;
   return [{
-    fingerprint: 'searchterms:waste', detector: 'search_term_waste', module: 'Zoektermen', prio: total >= refCpa * 5 ? 'hoog' : 'middel',
-    title: `Sluit ${waste.length} ${waste.length === 1 ? 'zoekterm' : 'zoektermen'} uit ${waste.length === 1 ? 'die' : 'die samen'} ${eur(total)} ${waste.length === 1 ? 'kostte' : 'kostten'} zonder conversie`,
-    why_team: `Laatste 30 dagen. Drempel: ${eur(threshold)} kosten zonder conversie (2x referentie CPA van ${eur(refCpa)}). Gecontroleerd tegen bestaande uitsluitingen en actieve zoekwoorden. Check de conversievertraging van het account voor je doorvoert.`,
+    fingerprint: 'searchterms:ngram', detector: 'ngram_waste', module: 'Zoektermen', prio: total >= refCpa * 5 ? 'hoog' : 'middel',
+    title: `Sluit ${chosen.length} woordcombinaties uit die samen ${eur(total)} kostten zonder conversie`,
+    why_team: `N-gram analyse over ${terms.size} zoektermen (30 dagen). Drempel: ${eur(threshold)} zonder conversie per combinatie (2x referentie CPA ${eur(refCpa)}), minimaal 2 zoektermen. Combinaties die ook in converterende termen of actieve zoekwoorden zitten zijn weggelaten. Check de conversievertraging voor je doorvoert.`,
     title_client: 'Stoppen met zoekopdrachten die niets opleveren',
-    why_client: `${waste.length} zoekopdrachten kostten de afgelopen maand samen ${eur(total)} zonder één verkoop of aanvraag. We sluiten ze uit, zodat dat budget naar betere zoekopdrachten gaat.`,
-    change_text: `Niveau: campagne, matchtype exact\n${lines.join('\n')}`,
-    change: { type: 'negatives', match: 'EXACT', level: 'campaign', terms: waste.map((t) => ({ term: t.term, campaign_id: t.campaign_id, cost: Math.round(t.cost * 100) / 100 })) },
-    sop_ref: 'SOP Analyze Search Term Reports',
+    why_client: `Zoekopdrachten met bepaalde woorden kostten de afgelopen maand samen ${eur(total)} zonder verkoop of aanvraag. We sluiten die woorden uit, zodat het budget naar betere zoekopdrachten gaat.`,
+    change_text: `Gedeelde lijst "Niet converterend (N-gram)", matchtype woordgroep, koppelen aan alle zoek, Shopping en PMax campagnes\n${chosen.map(([g, v]) => `"${g}"   ${eur(v.cost)} · ${v.terms.length} zoektermen`).join('\n')}`,
+    change: { type: 'ngram_negatives', match: 'PHRASE', list: 'Niet converterend (N-gram)', ngrams: chosen.map(([g, v]) => ({ ngram: g, cost: Math.round(v.cost * 100) / 100, terms: v.terms.slice(0, 10) })) },
+    sop_ref: 'SOP Run N-gram Analysis',
     impact_value: Math.round(saving), impact_label: `+ ${eur(saving)} winst / mnd`,
     confidence: 'hoog'
   }];
@@ -305,7 +345,7 @@ function pacing({ account, mtdCost, today }: DetectorInput): CardDraft[] {
   }];
 }
 
-export const DETECTORS = [trackingDrop, noImpressions, budgetReallocation, searchTermWaste, targetGaps, primaryConversions, pacing];
+export const DETECTORS = [trackingDrop, noImpressions, budgetReallocation, ngramWaste, targetGaps, primaryConversions, pacing];
 
 export function runDetectors(input: DetectorInput): CardDraft[] {
   const out: CardDraft[] = [];
@@ -316,6 +356,6 @@ export function runDetectors(input: DetectorInput): CardDraft[] {
 }
 
 export function scoreFrom(cards: { prio: string }[]) {
-  const w: Record<string, number> = { kritiek: 20, hoog: 10, middel: 5, laag: 2 };
+  const w: Record<string, number> = { kritiek: 15, hoog: 8, middel: 4, laag: 1 };
   return Math.max(0, 100 - cards.reduce((s, c) => s + (w[c.prio] ?? 0), 0));
 }

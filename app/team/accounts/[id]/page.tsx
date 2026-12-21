@@ -4,7 +4,8 @@ import { requireTeam } from '@/lib/auth';
 import { supabaseServer } from '@/lib/supabase/server';
 import { eur, num, pct, fmtCid, dateNl } from '@/lib/format';
 import { TeamHeader, scoreClass } from '../../../components';
-import { saveGoals, analyseNow, checkLink, decideCard } from '../../actions';
+import { saveGoals, analyseNow, checkLink, decideCard, toggleChecklist } from '../../actions';
+import { CHECKLIST, currentPeriod } from '@/lib/checklist';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -25,12 +26,17 @@ export default async function AccountPage({ params, searchParams }: { params: { 
   const { data: a } = await sb.from('accounts').select('*').eq('id', params.id).single();
   if (!a) notFound();
 
-  const [{ data: cards }, { data: camps }, { data: log }] = await Promise.all([
+  const period = currentPeriod();
+  const [{ data: cards }, { data: camps }, { data: log }, { data: checks }] = await Promise.all([
     sb.from('action_cards').select('*').eq('account_id', a.id).eq('status', 'open'),
     sb.from('campaign_stats').select('*').eq('account_id', a.id).order('cost30', { ascending: false }),
-    sb.from('changelog').select('*').eq('account_id', a.id).order('applied_at', { ascending: false }).limit(20)
+    sb.from('changelog').select('*').eq('account_id', a.id).order('applied_at', { ascending: false }).limit(20),
+    sb.from('checklist_checks').select('item_key,checked_at').eq('account_id', a.id).eq('period', period)
   ]);
-  const open = (cards ?? []).sort((x, y) => PRIO[x.prio] - PRIO[y.prio] || Number(y.impact_value) - Number(x.impact_value));
+  const rankOf = (c: { ai_notes?: { rank?: number } | null }) => c.ai_notes?.rank ?? 999;
+  const open = (cards ?? []).sort((x, y) => rankOf(x) - rankOf(y) || PRIO[x.prio] - PRIO[y.prio] || Number(y.impact_value) - Number(x.impact_value));
+  const done = new Set((checks ?? []).map((c) => c.item_key));
+  const partial = a.last_error?.startsWith('Deel van');
   const cs = camps ?? [];
   const cost = cs.reduce((s, c) => s + Number(c.cost30), 0);
   const conv = cs.reduce((s, c) => s + Number(c.conv30), 0);
@@ -67,7 +73,15 @@ export default async function AccountPage({ params, searchParams }: { params: { 
         {searchParams.m && MSG[searchParams.m] && <div className={`alert ${searchParams.m === 'pending' ? 'info' : 'ok'}`}>{MSG[searchParams.m]}</div>}
         {searchParams.e && <div className="alert err">{searchParams.e}</div>}
         {a.status === 'pending' && !searchParams.m && <div className="alert info">Wacht op akkoord van de klant. Zodra de uitnodiging is geaccepteerd, neemt de nachtrun het account mee.</div>}
-        {a.last_error && <div className="alert err">Laatste sync gaf een fout: {a.last_error}</div>}
+        {a.last_error && !partial && <div className="alert err">Laatste sync gaf een fout: {a.last_error}</div>}
+        {a.last_error && partial && <details className="alert info"><summary style={{ cursor: 'pointer' }}>Een paar checks konden niet draaien voor dit account</summary><p style={{ margin: '8px 0 0', fontSize: 13 }}>{a.last_error}</p></details>}
+
+        {a.ai_summary && (
+          <section className="card" style={{ borderLeft: 0, background: 'var(--cream)', display: 'flex', gap: 16, alignItems: 'flex-start' }}>
+            <span className="pill hoog" style={{ marginTop: 2 }}>Vandaag eerst</span>
+            <p style={{ margin: 0, fontSize: 15, lineHeight: 1.55 }}>{a.ai_summary}</p>
+          </section>
+        )}
 
         <section className="card dark grid g6" aria-label="Resultaat 30 dagen">
           <div><div className="stat-label">Kosten 30 dagen</div><div style={{ fontSize: 20, fontWeight: 700 }}>{eur(cost)}</div></div>
@@ -103,8 +117,17 @@ export default async function AccountPage({ params, searchParams }: { params: { 
                 <div style={{ flex: '999 1 520px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <h3 style={{ fontSize: 19, lineHeight: 1.3 }}>{c.title}</h3>
                   <p style={{ margin: 0, fontSize: 14, lineHeight: 1.55, color: '#3d4659' }}>{c.why_team}</p>
+                  {c.ai_notes?.toelichting && <p style={{ margin: 0, fontSize: 14, lineHeight: 1.55 }}><strong>Toelichting:</strong> {c.ai_notes.toelichting}</p>}
                   {c.change_text && <div className="change">{c.change_text}</div>}
-                  <span className="small">Methodiek: <strong style={{ color: 'var(--navy)' }}>{c.sop_ref}</strong></span>
+                  {c.ai_notes?.stappen?.length > 0 && (
+                    <ol style={{ margin: 0, paddingLeft: 20, fontSize: 14, lineHeight: 1.6 }}>
+                      {c.ai_notes.stappen.map((st: string, i: number) => <li key={i}>{st}</li>)}
+                    </ol>
+                  )}
+                  {c.ai_notes?.let_op && <div className="alert info" style={{ fontSize: 13 }}><strong>Let op:</strong> {c.ai_notes.let_op}</div>}
+                  <span className="small">Methodiek: {c.sop_url
+                    ? <a href={c.sop_url} target="_blank" rel="noreferrer" style={{ fontWeight: 700 }}>{c.sop_ref} ↗</a>
+                    : <strong style={{ color: 'var(--navy)' }}>{c.sop_ref}</strong>}</span>
                 </div>
                 <div style={{ flex: '1 1 230px', display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <div style={{ border: '1px solid var(--line)', borderRadius: 10, padding: '12px 14px' }}>
@@ -127,6 +150,29 @@ export default async function AccountPage({ params, searchParams }: { params: { 
           ))}
         </section>
 
+        <section id="checklist" className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="row between">
+            <h2 style={{ fontSize: 18 }}>Maandelijkse checklist {period}</h2>
+            <span className="small">{done.size} van {CHECKLIST.length} afgevinkt</span>
+          </div>
+          <p className="small" style={{ margin: 0 }}>Punten die de API niet volledig kan controleren. Vink af als je het hebt nagelopen.</p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 10 }}>
+            {CHECKLIST.map((it) => {
+              const on = done.has(it.key);
+              return (
+                <form key={it.key} action={toggleChecklist} style={{ display: 'flex', gap: 12, alignItems: 'flex-start', border: '1px solid var(--line)', borderRadius: 10, padding: '12px 14px', background: on ? 'var(--greenbg)' : '#fff' }}>
+                  <input type="hidden" name="account_id" value={a.id} />
+                  <input type="hidden" name="period" value={period} />
+                  <input type="hidden" name="item_key" value={it.key} />
+                  <input type="hidden" name="checked" value={on ? '1' : '0'} />
+                  <button type="submit" aria-label={on ? `${it.label}: afvinken ongedaan maken` : `${it.label}: afvinken`} style={{ width: 28, height: 28, minWidth: 28, borderRadius: 8, border: on ? 0 : '2px solid #cfd4de', background: on ? 'var(--green)' : '#fff', color: '#fff', cursor: 'pointer', fontWeight: 700 }}>{on ? '✓' : ''}</button>
+                  <div style={{ fontSize: 14, lineHeight: 1.45 }}><strong>{it.label}</strong><div className="small">{it.hint}</div></div>
+                </form>
+              );
+            })}
+          </div>
+        </section>
+
         <section className="row" style={{ alignItems: 'flex-start', gap: 20 }}>
           <form action={saveGoals} className="card" style={{ flex: '1 1 360px', display: 'flex', flexDirection: 'column', gap: 14 }}>
             <h2 style={{ fontSize: 18 }}>Doelstelling klant</h2>
@@ -140,6 +186,7 @@ export default async function AccountPage({ params, searchParams }: { params: { 
               <div className="field"><label htmlFor="target_roas">Target ROAS (%)</label><input id="target_roas" name="target_roas" inputMode="decimal" defaultValue={a.target_roas != null ? String(Math.round(Number(a.target_roas) * 100)) : ''} /></div>
               <div className="field"><label htmlFor="target_cpa">Target CPA (€)</label><input id="target_cpa" name="target_cpa" inputMode="decimal" defaultValue={a.target_cpa ?? ''} /></div>
             </div>
+            <div className="field"><label htmlFor="brand_terms">Merktermen (komma gescheiden)</label><input id="brand_terms" name="brand_terms" placeholder="merknaam, merknaam.nl, oude naam" defaultValue={a.brand_terms ?? ''} /></div>
             <button className="btn navy" type="submit" style={{ alignSelf: 'flex-start' }}>Opslaan</button>
           </form>
 
@@ -151,7 +198,15 @@ export default async function AccountPage({ params, searchParams }: { params: { 
                 <tbody>
                   {(log ?? []).length === 0 && <tr><td colSpan={3} className="small">Nog niets doorgevoerd.</td></tr>}
                   {(log ?? []).map((l) => (
-                    <tr key={l.id}><td>{dateNl(l.applied_at)}</td><td>{l.description}</td><td>{l.verdict ?? (l.measure_at ? `op ${dateNl(l.measure_at)}` : '–')}</td></tr>
+                    <tr key={l.id}>
+                      <td>{dateNl(l.applied_at)}</td>
+                      <td>{l.description}</td>
+                      <td>
+                        {l.verdict
+                          ? <strong className={String(l.verdict).startsWith('Werkt') ? 's-green' : String(l.verdict).startsWith('Slechter') ? 's-red' : 's-amber'}>{l.verdict}</strong>
+                          : (l.measure_at ? `op ${dateNl(l.measure_at)}` : '–')}
+                      </td>
+                    </tr>
                   ))}
                 </tbody>
               </table>

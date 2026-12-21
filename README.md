@@ -1,17 +1,18 @@
-# Optimizer (werknaam) · fase 1
+# Optimizer (werknaam)
 
-Google Ads optimalisatiemotor van Brandness. Eén motor, straks twee voorkanten (team en klant).
+Google Ads optimalisatiemotor van Brandness.
 
-## Wat fase 1 doet
-- Accounts toevoegen: intern (onder het MCC) of extern (MCC uitnodiging die de klant accepteert)
-- Nachtelijke sync via de Google Ads API (cron elk uur van 01:00 tot 05:00 UTC, 8 accounts per keer)
-- Zeven detectoren met vaste regels uit de PPC OS SOP's: budget herverdelen, zoektermen zonder conversie,
-  tROAS/tCPA afwijking, te veel primaire conversieacties, conversiemeting valt weg, campagne zonder vertoningen, maandbudget pacing
-- Actiekaarten met exacte wijziging, SOP verwijzing, geschatte impact en zekerheid; afvinken of afwijzen
-- Logboek met baseline voor meting na 14 dagen
-- Doelstelling per klant (marge, budget, target ROAS, target CPA)
+## Fase 1
+Accounts (intern via MCC, extern via uitnodiging), nachtelijke sync, prestatie detectoren, actiekaarten, logboek, doelstelling per klant, koppeling Google Ads via Instellingen.
 
-Drempels staan bovenin `lib/detectors/index.ts` (RULES).
+## Fase 2
+- 15 standaard checks op instellingen: apps uitsluiten, plaatsingslijst, merkuitsluiting en merkaandeel PMax, merkcampagne en merk uitsluitingen,
+  Display Netwerk op zoeken, zoekpartners, locatie optie, PMax asset automatisering, AI Max, advertentierotatie, extensies, biedstatus en leerfase,
+  automatisch toegepaste aanbevelingen, Merchant Center afkeuringen
+- Zoektermen via N-gram analyse (woordgroep, lijst "Niet converterend (N-gram)") volgens PPC OS
+- Maandelijkse checklist per account voor wat de API niet kan zien
+- Claude laag (ANTHROPIC_API_KEY): volgorde, toelichting, vervolgstappen en "Vandaag eerst" per account. Optioneel de PPC OS MCP via PPCOS_MCP_URL
+- Automatische meting 14 dagen na een doorgevoerde wijziging
+- Elke kaart linkt naar het PPC OS document (lib/methodiek.ts)
 
-## Lokaal
-cp .env.example .env.local, vul in, dan `npm install` en `npm run dev`.
+Drempels: RULES in lib/detectors/index.ts. Standaard checks: lib/detectors/settings.ts.

@@ -5,7 +5,7 @@ import { runAccount } from '@/lib/pipeline';
 export const maxDuration = 300;
 export const dynamic = 'force-dynamic';
 
-// Draait elk uur tussen 01:00 en 05:00 UTC en pakt telkens de accounts die vandaag nog niet zijn bijgewerkt.
+// Draait elke 20 minuten tussen 01:00 en 05:00 UTC en pakt telkens 5 accounts die vandaag nog niet zijn bijgewerkt.
 export async function GET(req: Request) {
   if (req.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
@@ -17,7 +17,7 @@ export async function GET(req: Request) {
     .in('status', ['active', 'pending'])
     .or(`last_synced_at.is.null,last_synced_at.lt.${since}`)
     .order('last_synced_at', { ascending: true, nullsFirst: true })
-    .limit(8);
+    .limit(5);
 
   const { data: run } = await sb.from('runs').insert({}).select('id').single();
   const started = Date.now();

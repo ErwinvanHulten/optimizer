@@ -216,3 +216,17 @@ export function errorText(e: unknown): string {
   recordAuthError(msg).catch(() => {});
   return msg;
 }
+
+// Totalen over een periode, voor de meting na een wijziging
+export async function getPeriodTotals(cid: string, from: string, to: string, campaignId?: string | null) {
+  const where = campaignId ? ` AND campaign.id = ${Number(campaignId)}` : '';
+  const rows = await (await customer(cid)).query(`
+    SELECT metrics.cost_micros, metrics.conversions, metrics.conversions_value
+    FROM campaign
+    WHERE segments.date BETWEEN '${from}' AND '${to}'${where}`);
+  return rows.reduce((t, r) => ({
+    cost: t.cost + micros(r.metrics?.cost_micros),
+    conv: t.conv + (Number(r.metrics?.conversions) || 0),
+    value: t.value + (Number(r.metrics?.conversions_value) || 0)
+  }), { cost: 0, conv: 0, value: 0 });
+}

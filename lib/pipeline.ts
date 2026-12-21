@@ -4,6 +4,14 @@ import {
   getMonthToDateCost, getLinkStatus, errorText
 } from './gads';
 import { runDetectors, scoreFrom, type Account, type Campaign } from './detectors';
+import { runSettingsChecks } from './detectors/settings';
+import { getSettings } from './gads-settings';
+import { methodiekFor } from './methodiek';
+import { enrichAccount } from './ai';
+import { measureDue } from './measure';
+
+export const parseBrandTerms = (s: string | null | undefined) =>
+  String(s ?? '').split(/[,\n;]/).map((t) => t.trim().toLowerCase()).filter((t) => t.length >= 2);
 
 function amsterdamDates(days: number) {
   const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Amsterdam', year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -38,8 +46,10 @@ export async function runAccount(accountId: string) {
     const { today, dates } = amsterdamDates(30);
     const d14 = new Set(dates.slice(-14));
 
-    const [rows, daily, searchTerms, negKw, conversions, mtdCost] = await Promise.all([
-      getCampaigns(cid), getDaily(cid), getSearchTerms(cid), getNegativesAndKeywords(cid), getConversionActions(cid), getMonthToDateCost(cid)
+    const brandTerms = parseBrandTerms(acc.brand_terms);
+    const [rows, daily, searchTerms, negKw, conversions, mtdCost, settings] = await Promise.all([
+      getCampaigns(cid), getDaily(cid), getSearchTerms(cid), getNegativesAndKeywords(cid), getConversionActions(cid), getMonthToDateCost(cid),
+      getSettings(cid, brandTerms)
     ]);
 
     const campaigns: Campaign[] = rows.map((c) => {
@@ -70,7 +80,29 @@ export async function runAccount(accountId: string) {
       target_roas: acc.target_roas != null ? Number(acc.target_roas) : null,
       target_cpa: acc.target_cpa != null ? Number(acc.target_cpa) : null
     };
-    const drafts = runDetectors({ account, campaigns, daily, searchTerms, negatives: negKw.negatives, keywords: negKw.keywords, conversions, mtdCost, today, dates });
+    // Hoe lang campagnes al in leren staan, bijgehouden over runs heen
+    const learningDays = new Map<string, number>();
+    if (settings.campaigns) {
+      const todayStr = today.toISOString().slice(0, 10);
+      const learning = settings.campaigns.filter((c) => c.systemStatus.startsWith('LEARNING') || c.systemStatus === 'MULTIPLE_LEARNING');
+      const { data: obs } = await sb.from('observations').select('key,first_seen').eq('account_id', acc.id).like('key', 'learning:%');
+      const known = new Map((obs ?? []).map((o) => [o.key, o.first_seen as string]));
+      for (const c of learning) {
+        const key = `learning:${c.id}`;
+        const first = known.get(key) ?? todayStr;
+        if (!known.has(key)) await sb.from('observations').insert({ account_id: acc.id, key, first_seen: todayStr, last_seen: todayStr });
+        else await sb.from('observations').update({ last_seen: todayStr }).eq('account_id', acc.id).eq('key', key);
+        learningDays.set(c.id, Math.round((new Date(todayStr).getTime() - new Date(first).getTime()) / 86400000));
+      }
+      const stillLearning = new Set(learning.map((c) => `learning:${c.id}`));
+      const gone = [...known.keys()].filter((k) => !stillLearning.has(k));
+      if (gone.length) await sb.from('observations').delete().eq('account_id', acc.id).in('key', gone);
+    }
+
+    const drafts = [
+      ...runDetectors({ account, campaigns, daily, searchTerms, negatives: negKw.negatives, keywords: negKw.keywords, conversions, mtdCost, today, dates, brandTerms }),
+      ...runSettingsChecks({ account, campaigns, s: settings, brandTerms, negatives: negKw.negatives, keywords: negKw.keywords, learningDays })
+    ].map((d) => ({ ...d, sop_url: d.sop_url ?? methodiekFor(d.detector)?.url ?? null }));
 
     // Kaarten bijwerken: open kaart met zelfde fingerprint updaten, onlangs besliste niet opnieuw tonen
     const { data: existing } = await sb.from('action_cards').select('id,fingerprint,status,decided_at').eq('account_id', acc.id).in('status', ['open', 'applied', 'rejected', 'approved']);
@@ -91,7 +123,16 @@ export async function runAccount(accountId: string) {
     if (stale.length) await sb.from('action_cards').update({ status: 'expired', updated_at: new Date().toISOString() }).in('id', stale);
 
     const { data: openNow } = await sb.from('action_cards').select('prio').eq('account_id', acc.id).eq('status', 'open');
-    await sb.from('accounts').update({ score: scoreFrom(openNow ?? []), last_synced_at: new Date().toISOString(), last_error: null }).eq('id', acc.id);
+    await sb.from('accounts').update({
+      score: scoreFrom(openNow ?? []), last_synced_at: new Date().toISOString(),
+      last_error: settings.errors.length ? `Deel van de checks overgeslagen: ${settings.errors.join(' | ')}`.slice(0, 500) : null
+    }).eq('id', acc.id);
+
+    // AI laag en meting: fouten hier mogen de run niet breken
+    try { await enrichAccount(acc.id); } catch (e) {
+      await sb.from('accounts').update({ ai_summary: `AI laag gaf een fout: ${(e as Error).message}`.slice(0, 500), ai_updated_at: new Date().toISOString() }).eq('id', acc.id);
+    }
+    try { await measureDue(acc.id); } catch (e) { console.error('meting', e); }
     return { cards: drafts.length };
   } catch (e) {
     const msg = errorText(e);

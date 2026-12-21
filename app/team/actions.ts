@@ -21,7 +21,8 @@ function goalsFrom(fd: FormData) {
     marge: numOrNull(fd.get('marge'), 100),
     budget_maand: numOrNull(fd.get('budget_maand')),
     target_roas: numOrNull(fd.get('target_roas'), 100),
-    target_cpa: numOrNull(fd.get('target_cpa'))
+    target_cpa: numOrNull(fd.get('target_cpa')),
+    brand_terms: String(fd.get('brand_terms') ?? '').trim() || null
   };
 }
 
@@ -104,10 +105,16 @@ export async function decideCard(fd: FormData) {
   if (!card || card.status !== 'open') redirect(`/team/accounts/${accountId}`);
   if (decision === 'applied') {
     await sb.from('action_cards').update({ status: 'applied', decided_by: p.id, decided_at: new Date().toISOString() }).eq('id', id);
-    let baseline = null;
+    // Baseline: laatste 14 dagen, van de campagne of van het hele account
+    let baseline: Record<string, unknown> | null = null;
     if (card.campaign_id) {
-      const { data: cs } = await sb.from('campaign_stats').select('cost14,conv14,value14,cost30,conv30,value30').eq('account_id', accountId).eq('campaign_id', card.campaign_id).maybeSingle();
-      baseline = cs;
+      const { data: cs } = await sb.from('campaign_stats').select('cost14,conv14,value14').eq('account_id', accountId).eq('campaign_id', card.campaign_id).maybeSingle();
+      if (cs) baseline = { ...cs, campaign_id: card.campaign_id };
+    }
+    if (!baseline) {
+      const { data: cs } = await sb.from('campaign_stats').select('cost14,conv14,value14').eq('account_id', accountId);
+      const sum = (k: 'cost14' | 'conv14' | 'value14') => (cs ?? []).reduce((t, r) => t + Number(r[k] || 0), 0);
+      baseline = { cost14: sum('cost14'), conv14: sum('conv14'), value14: sum('value14'), campaign_id: null };
     }
     const measure = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
     await sb.from('changelog').insert({ account_id: accountId, card_id: id, description: card.title, applied_by: p.id, measure_at: measure, baseline });
@@ -120,4 +127,19 @@ export async function decideCard(fd: FormData) {
   revalidatePath(`/team/accounts/${accountId}`);
   revalidatePath('/team');
   redirect(`/team/accounts/${accountId}#kaarten`);
+}
+
+export async function toggleChecklist(fd: FormData) {
+  const p = await requireTeam();
+  const sb = supabaseServer();
+  const accountId = String(fd.get('account_id'));
+  const period = String(fd.get('period'));
+  const key = String(fd.get('item_key'));
+  if (String(fd.get('checked')) === '1') {
+    await sb.from('checklist_checks').delete().eq('account_id', accountId).eq('period', period).eq('item_key', key);
+  } else {
+    await sb.from('checklist_checks').upsert({ account_id: accountId, period, item_key: key, checked_by: p.id, checked_at: new Date().toISOString() });
+  }
+  revalidatePath(`/team/accounts/${accountId}`);
+  redirect(`/team/accounts/${accountId}#checklist`);
 }

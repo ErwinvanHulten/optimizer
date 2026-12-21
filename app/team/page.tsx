@@ -106,7 +106,7 @@ export default async function TeamOverview() {
                             <div className="small" style={{ fontWeight: 400 }}>{a.model === 'ecommerce' ? 'E-commerce' : 'Leadgen'}
                               {a.status === 'pending' && <> · <span className="s-amber">wacht op akkoord</span></>}
                               {a.status === 'refused' && <> · <span className="s-red">uitnodiging geweigerd</span></>}
-                              {a.last_error && <> · <span className="s-red">sync fout</span></>}
+                              {a.last_error && !String(a.last_error).startsWith('Deel van') && <> · <span className="s-red">sync fout</span></>}
                             </div>
                           </th>
                           <td><span className={`pill ${a.bron === 'extern' ? 'ext' : ''}`}>{a.bron === 'extern' ? 'Extern' : 'Intern'}</span></td>
