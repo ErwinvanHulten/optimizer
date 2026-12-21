@@ -1,0 +1,231 @@
+// Schrijflaag: voert een kaart door in Google Ads. Altijd eerst een proefrun (validate_only),
+// daarna pas echt. Elke actie geeft een "undo" terug waarmee de wijziging teruggedraaid kan worden.
+import { enums } from 'google-ads-api';
+import { customer } from './gads';
+import type { ActionKey } from './methodiek';
+
+type Card = { id: string; detector: string; fingerprint: string; campaign_id: string | null; change: any };
+export type ExecResult = { description: string; undo: Undo | null; details?: Record<string, unknown> };
+export type Undo =
+  | { kind: 'campaign_update'; items: Record<string, unknown>[] }
+  | { kind: 'adgroup_update'; items: Record<string, unknown>[] }
+  | { kind: 'budget_update'; items: Record<string, unknown>[] }
+  | { kind: 'conversion_update'; items: Record<string, unknown>[] }
+  | { kind: 'remove'; customerNegatives?: string[]; sharedCriteria?: string[]; campaignSharedSets?: string[] };
+
+const name = (e: Record<string | number, string | number>, v: unknown) => (typeof v === 'number' ? String(e[v] ?? v) : String(v ?? ''));
+const rnCampaign = (cid: string, id: string) => `customers/${cid}/campaigns/${id}`;
+const opts = (dry: boolean) => ({ validate_only: dry });
+const okNames = (res: any) => ((res?.results ?? []) as { resource_name?: string }[]).map((r) => r.resource_name).filter(Boolean) as string[];
+
+async function enabledCampaigns(c: any, channels: string[]) {
+  const rows = await c.query(`
+    SELECT campaign.id, campaign.name, campaign.advertising_channel_type, campaign.bidding_strategy_system_status
+    FROM campaign WHERE campaign.status = 'ENABLED'`);
+  return rows.map((r: any) => ({
+    id: String(r.campaign.id), name: String(r.campaign.name),
+    channel: name(enums.AdvertisingChannelType as never, r.campaign.advertising_channel_type),
+    status: name(enums.BiddingStrategySystemStatus as never, r.campaign.bidding_strategy_system_status)
+  })).filter((x: any) => channels.includes(x.channel));
+}
+
+// Gedeelde uitsluitingslijst vinden of aanmaken, woorden toevoegen en koppelen aan campagnes
+async function negativeList(c: any, cid: string, dry: boolean, listName: string, terms: string[], match: 'PHRASE' | 'BROAD', campaignIds: string[]) {
+  const sets = await c.query(`SELECT shared_set.resource_name, shared_set.name FROM shared_set WHERE shared_set.type = 'NEGATIVE_KEYWORDS' AND shared_set.status = 'ENABLED'`);
+  let setRn: string | null = sets.find((s: any) => s.shared_set.name === listName)?.shared_set.resource_name ?? null;
+  if (!setRn) {
+    if (dry) {
+      await c.sharedSets.create([{ name: listName, type: enums.SharedSetType.NEGATIVE_KEYWORDS }], opts(true));
+      return { added: terms, attached: campaignIds, created: true, criteria: [], links: [] };
+    }
+    const res = await c.sharedSets.create([{ name: listName, type: enums.SharedSetType.NEGATIVE_KEYWORDS }]);
+    setRn = okNames(res)[0];
+  }
+  const existing = await c.query(`SELECT shared_criterion.keyword.text FROM shared_criterion WHERE shared_set.resource_name = '${setRn}'`);
+  const have = new Set(existing.map((r: any) => String(r.shared_criterion?.keyword?.text ?? '').toLowerCase()));
+  const toAdd = [...new Set(terms.map((t) => t.toLowerCase()))].filter((t) => !have.has(t));
+  let criteria: string[] = [];
+  if (toAdd.length) {
+    const res = await c.sharedCriteria.create(toAdd.map((t) => ({ shared_set: setRn, keyword: { text: t, match_type: enums.KeywordMatchType[match] } })), opts(dry));
+    criteria = okNames(res);
+  }
+  const linked = await c.query(`SELECT campaign.id FROM campaign_shared_set WHERE shared_set.resource_name = '${setRn}' AND campaign_shared_set.status = 'ENABLED'`);
+  const linkedIds = new Set(linked.map((r: any) => String(r.campaign.id)));
+  const toLink = campaignIds.filter((id) => !linkedIds.has(id));
+  let links: string[] = [];
+  if (toLink.length) {
+    const res = await c.campaignSharedSets.create(toLink.map((id) => ({ campaign: rnCampaign(cid, id), shared_set: setRn })), { validate_only: dry, partial_failure: true });
+    links = okNames(res);
+  }
+  return { added: toAdd, attached: toLink, created: false, criteria, links };
+}
+
+export async function execute(key: ActionKey, cid: string, card: Card, dry: boolean, brandTerms: string[] = []): Promise<ExecResult> {
+  const c: any = await customer(cid);
+
+  switch (key) {
+    case 'apps': {
+      const all = await c.query(`SELECT mobile_app_category_constant.resource_name FROM mobile_app_category_constant`);
+      const ex = await c.query(`SELECT customer_negative_criterion.mobile_app_category.mobile_app_category_constant FROM customer_negative_criterion WHERE customer_negative_criterion.type = 'MOBILE_APP_CATEGORY'`);
+      const have = new Set(ex.map((r: any) => String(r.customer_negative_criterion?.mobile_app_category?.mobile_app_category_constant)));
+      const todo = all.map((r: any) => String(r.mobile_app_category_constant.resource_name)).filter((rn: string) => !have.has(rn));
+      if (!todo.length) return { description: 'Alle app categorieën waren al uitgesloten', undo: null };
+      const res = await c.customerNegativeCriteria.create(todo.map((rn: string) => ({ mobile_app_category: { mobile_app_category_constant: rn } })), opts(dry));
+      return { description: `${todo.length} app categorieën uitgesloten op accountniveau`, undo: { kind: 'remove', customerNegatives: okNames(res) } };
+    }
+
+    case 'display_off':
+    case 'partners_off': {
+      const field = key === 'display_off' ? 'target_content_network' : 'target_partner_search_network';
+      const ids: string[] = key === 'display_off' ? (card.change?.campaigns ?? []) : [card.change?.campaign_id ?? card.campaign_id].filter(Boolean);
+      if (!ids.length) throw new Error('Geen campagnes in de kaart');
+      await c.campaigns.update(ids.map((id) => ({ resource_name: rnCampaign(cid, id), network_settings: { [field]: false } })), opts(dry));
+      return {
+        description: `${key === 'display_off' ? 'Display Netwerk' : 'Zoekpartners'} uit op ${ids.length} ${ids.length === 1 ? 'campagne' : 'campagnes'}`,
+        undo: { kind: 'campaign_update', items: ids.map((id) => ({ resource_name: rnCampaign(cid, id), network_settings: { [field]: true } })) }
+      };
+    }
+
+    case 'geo': {
+      const ids: string[] = card.change?.campaigns ?? [];
+      await c.campaigns.update(ids.map((id) => ({ resource_name: rnCampaign(cid, id), geo_target_type_setting: { positive_geo_target_type: enums.PositiveGeoTargetType.PRESENCE } })), opts(dry));
+      return {
+        description: `Locatieoptie op Aanwezigheid gezet voor ${ids.length} ${ids.length === 1 ? 'campagne' : 'campagnes'}`,
+        undo: { kind: 'campaign_update', items: ids.map((id) => ({ resource_name: rnCampaign(cid, id), geo_target_type_setting: { positive_geo_target_type: enums.PositiveGeoTargetType.PRESENCE_OR_INTEREST } })) }
+      };
+    }
+
+    case 'pmax_automation': {
+      const ids: string[] = card.change?.campaigns ?? [];
+      const unwanted = ['TEXT_ASSET_AUTOMATION', 'FINAL_URL_EXPANSION_TEXT_ASSET_AUTOMATION', 'GENERATE_IMAGE_ENHANCEMENT', 'GENERATE_IMAGE_EXTRACTION', 'GENERATE_ENHANCED_YOUTUBE_VIDEOS'];
+      const rows = await c.query(`SELECT campaign.id, campaign.asset_automation_settings FROM campaign WHERE campaign.id IN (${ids.map(Number).join(',')})`);
+      const updates: Record<string, unknown>[] = []; const undos: Record<string, unknown>[] = [];
+      for (const r of rows) {
+        const current = (r.campaign.asset_automation_settings ?? []) as { asset_automation_type: number; asset_automation_status: number }[];
+        const next = current.map((s) => unwanted.includes(name(enums.AssetAutomationType as never, s.asset_automation_type))
+          ? { asset_automation_type: s.asset_automation_type, asset_automation_status: enums.AssetAutomationStatus.OPTED_OUT } : s);
+        updates.push({ resource_name: rnCampaign(cid, String(r.campaign.id)), asset_automation_settings: next });
+        undos.push({ resource_name: rnCampaign(cid, String(r.campaign.id)), asset_automation_settings: current });
+      }
+      await c.campaigns.update(updates, opts(dry));
+      return { description: `Asset automatisering uitgezet op ${updates.length} PMax ${updates.length === 1 ? 'campagne' : 'campagnes'}`, undo: { kind: 'campaign_update', items: undos } };
+    }
+
+    case 'rotation': {
+      const rows = await c.query(`
+        SELECT ad_group.resource_name, ad_group.ad_rotation_mode FROM ad_group
+        WHERE campaign.advertising_channel_type = 'SEARCH' AND campaign.status = 'ENABLED' AND ad_group.status = 'ENABLED'`);
+      const rns = rows.filter((r: any) => name(enums.AdGroupAdRotationMode as never, r.ad_group.ad_rotation_mode) === 'ROTATE_FOREVER').map((r: any) => String(r.ad_group.resource_name));
+      if (!rns.length) return { description: 'Rotatie stond al overal op Optimaliseren', undo: null };
+      await c.adGroups.update(rns.map((rn: string) => ({ resource_name: rn, ad_rotation_mode: enums.AdGroupAdRotationMode.OPTIMIZE })), opts(dry));
+      return { description: `Advertentierotatie op Optimaliseren in ${rns.length} advertentiegroepen`, undo: { kind: 'adgroup_update', items: rns.map((rn: string) => ({ resource_name: rn, ad_rotation_mode: enums.AdGroupAdRotationMode.ROTATE_FOREVER })) } };
+    }
+
+    case 'ngram': {
+      const grams: string[] = (card.change?.ngrams ?? []).map((g: any) => String(g.ngram));
+      if (!grams.length) throw new Error('Geen woordcombinaties in de kaart');
+      const camps = await enabledCampaigns(c, ['SEARCH', 'SHOPPING', 'PERFORMANCE_MAX']);
+      const r = await negativeList(c, cid, dry, 'Niet converterend (N-gram)', grams, 'PHRASE', camps.map((x: any) => x.id));
+      return {
+        description: `${r.added.length} woordcombinaties toegevoegd aan "Niet converterend (N-gram)"${r.attached.length ? `, lijst gekoppeld aan ${r.links.length || r.attached.length} campagnes` : ''}`,
+        undo: { kind: 'remove', sharedCriteria: r.criteria, campaignSharedSets: r.links }, details: { added: r.added }
+      };
+    }
+
+    case 'brand_negatives': {
+      if (!brandTerms.length) throw new Error('Geen merktermen ingesteld bij de doelstelling');
+      const kw = await c.query(`
+        SELECT campaign.id, ad_group_criterion.keyword.text FROM ad_group_criterion
+        WHERE ad_group_criterion.type = 'KEYWORD' AND ad_group_criterion.negative = FALSE AND ad_group_criterion.status = 'ENABLED'
+          AND campaign.status = 'ENABLED' AND campaign.advertising_channel_type = 'SEARCH'`);
+      const brandCampaigns = new Set(kw.filter((r: any) => brandTerms.some((t) => String(r.ad_group_criterion.keyword.text).toLowerCase().includes(t))).map((r: any) => String(r.campaign.id)));
+      const camps = (await enabledCampaigns(c, ['SEARCH'])).filter((x: any) => !brandCampaigns.has(x.id));
+      if (!camps.length) return { description: 'Geen niet merk zoekcampagnes gevonden', undo: null };
+      const r = await negativeList(c, cid, dry, 'Merk uitsluitingen', brandTerms, 'BROAD', camps.map((x: any) => x.id));
+      return { description: `Merk uitsluitingen (${brandTerms.join(', ')}) gekoppeld aan ${r.links.length || r.attached.length} niet merk campagnes`, undo: { kind: 'remove', sharedCriteria: r.criteria, campaignSharedSets: r.links } };
+    }
+
+    case 'budget_shift': {
+      const { from, to, amount } = card.change ?? {};
+      const rows = await c.query(`
+        SELECT campaign.id, campaign.name, campaign_budget.resource_name, campaign_budget.amount_micros, campaign_budget.explicitly_shared
+        FROM campaign WHERE campaign.id IN (${Number(from)}, ${Number(to)})`);
+      const f = rows.find((r: any) => String(r.campaign.id) === String(from)), t = rows.find((r: any) => String(r.campaign.id) === String(to));
+      if (!f || !t) throw new Error('Campagne niet gevonden');
+      if (f.campaign_budget.explicitly_shared || t.campaign_budget.explicitly_shared) throw new Error('Een van de campagnes heeft een gedeeld budget. Pas dit handmatig aan.');
+      if (f.campaign_budget.resource_name === t.campaign_budget.resource_name) throw new Error('Beide campagnes delen hetzelfde budget');
+      const fCur = Number(f.campaign_budget.amount_micros), tCur = Number(t.campaign_budget.amount_micros);
+      const shift = Math.min(Number(amount) * 1e6, fCur * 0.3, tCur * 0.3);
+      const round = (m: number) => Math.round(m / 10000) * 10000;
+      const fNew = round(Math.max(1e6, fCur - shift)), tNew = round(tCur + shift);
+      await c.campaignBudgets.update([
+        { resource_name: f.campaign_budget.resource_name, amount_micros: fNew },
+        { resource_name: t.campaign_budget.resource_name, amount_micros: tNew }
+      ], opts(dry));
+      const eur = (m: number) => '€ ' + (m / 1e6).toLocaleString('nl-NL', { maximumFractionDigits: 2 });
+      return {
+        description: `Budget ${f.campaign.name} ${eur(fCur)} → ${eur(fNew)}, ${t.campaign.name} ${eur(tCur)} → ${eur(tNew)} per dag`,
+        undo: { kind: 'budget_update', items: [{ resource_name: f.campaign_budget.resource_name, amount_micros: fCur }, { resource_name: t.campaign_budget.resource_name, amount_micros: tCur }] }
+      };
+    }
+
+    case 'troas':
+    case 'tcpa': {
+      const id = card.change?.campaign_id ?? card.campaign_id;
+      const rows = await c.query(`
+        SELECT campaign.id, campaign.name, campaign.bidding_strategy, campaign.bidding_strategy_type,
+          campaign.maximize_conversion_value.target_roas, campaign.target_roas.target_roas,
+          campaign.maximize_conversions.target_cpa_micros, campaign.target_cpa.target_cpa_micros
+        FROM campaign WHERE campaign.id = ${Number(id)}`);
+      const cp = rows[0]?.campaign;
+      if (!cp) throw new Error('Campagne niet gevonden');
+      if (cp.bidding_strategy) throw new Error('Deze campagne gebruikt een portfolio biedstrategie. Pas het target in de gedeelde bibliotheek aan.');
+      const type = name(enums.BiddingStrategyType as never, cp.bidding_strategy_type);
+      const up = Number(card.change?.to) > Number(card.change?.from);
+      const step = up ? 1.1 : 0.9;
+      const rn = rnCampaign(cid, String(id));
+      if (key === 'troas') {
+        const cur = Number(cp.maximize_conversion_value?.target_roas ?? cp.target_roas?.target_roas ?? 0);
+        if (!cur) throw new Error('Geen tROAS ingesteld op deze campagne');
+        const next = Math.round(cur * step * 100) / 100;
+        const path = type === 'TARGET_ROAS' ? 'target_roas' : 'maximize_conversion_value';
+        await c.campaigns.update([{ resource_name: rn, [path]: { target_roas: next } }], opts(dry));
+        return { description: `tROAS ${cp.name} ${Math.round(cur * 100)}% → ${Math.round(next * 100)}%`, undo: { kind: 'campaign_update', items: [{ resource_name: rn, [path]: { target_roas: cur } }] } };
+      }
+      const cur = Number(cp.maximize_conversions?.target_cpa_micros ?? cp.target_cpa?.target_cpa_micros ?? 0);
+      if (!cur) throw new Error('Geen tCPA ingesteld op deze campagne');
+      const next = Math.round((cur * step) / 10000) * 10000;
+      const path = type === 'TARGET_CPA' ? 'target_cpa' : 'maximize_conversions';
+      await c.campaigns.update([{ resource_name: rn, [path]: { target_cpa_micros: next } }], opts(dry));
+      return { description: `tCPA ${cp.name} € ${(cur / 1e6).toFixed(2)} → € ${(next / 1e6).toFixed(2)}`, undo: { kind: 'campaign_update', items: [{ resource_name: rn, [path]: { target_cpa_micros: cur } }] } };
+    }
+
+    case 'conversions': {
+      const rns: string[] = card.change?.suspects ?? [];
+      if (!rns.length) throw new Error('Geen kandidaten om naar secundair te zetten');
+      await c.conversionActions.update(rns.map((rn) => ({ resource_name: rn, primary_for_goal: false })), opts(dry));
+      return { description: `${rns.length} conversieactie(s) naar secundair`, undo: { kind: 'conversion_update', items: rns.map((rn) => ({ resource_name: rn, primary_for_goal: true })) } };
+    }
+  }
+}
+
+export async function revert(cid: string, undo: Undo) {
+  const c: any = await customer(cid);
+  switch (undo.kind) {
+    case 'campaign_update': await c.campaigns.update(undo.items); break;
+    case 'adgroup_update': await c.adGroups.update(undo.items); break;
+    case 'budget_update': await c.campaignBudgets.update(undo.items); break;
+    case 'conversion_update': await c.conversionActions.update(undo.items); break;
+    case 'remove':
+      if (undo.campaignSharedSets?.length) await c.campaignSharedSets.remove(undo.campaignSharedSets);
+      if (undo.sharedCriteria?.length) await c.sharedCriteria.remove(undo.sharedCriteria);
+      if (undo.customerNegatives?.length) await c.customerNegativeCriteria.remove(undo.customerNegatives);
+      break;
+  }
+}
+
+// Doorvoeren: eerst proefrun, dan echt
+export async function executeSafely(key: ActionKey, cid: string, card: Card, brandTerms: string[] = []) {
+  await execute(key, cid, card, true, brandTerms);
+  return execute(key, cid, card, false, brandTerms);
+}

@@ -4,21 +4,25 @@ import { requireTeam } from '@/lib/auth';
 import { supabaseServer } from '@/lib/supabase/server';
 import { eur, num, pct, fmtCid, dateNl } from '@/lib/format';
 import { TeamHeader, scoreClass } from '../../../components';
-import { saveGoals, analyseNow, checkLink, decideCard, toggleChecklist } from '../../actions';
+import { saveGoals, analyseNow, checkLink, decideCard, toggleChecklist, applyCardAction, revertAction, saveAutomation } from '../../actions';
+import { methodiekFor, actionKeyFor, ACTION_INFO, orderCards } from '@/lib/methodiek';
 import { CHECKLIST, currentPeriod } from '@/lib/checklist';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
 
-const PRIO: Record<string, number> = { kritiek: 0, hoog: 1, middel: 2, laag: 3 };
 const MSG: Record<string, string> = {
   added: 'Account toegevoegd. Klik op Nu analyseren voor de eerste kaarten, of wacht op de nachtrun.',
   invite: 'Uitnodiging verstuurd. De klant accepteert hem in Google Ads bij Toegang en beveiliging, tabblad Beheerders.',
   saved: 'Doelstelling opgeslagen. Nieuwe berekeningen bij de volgende analyse.',
   analysed: 'Analyse klaar. De kaarten hieronder zijn bijgewerkt.',
   pending: 'De klant heeft de uitnodiging nog niet geaccepteerd.',
-  linked: 'Gekoppeld! Het account doet nu mee in de motor.'
+  linked: 'Gekoppeld! Het account doet nu mee in de motor.',
+  applied: 'Doorgevoerd in Google Ads. De wijziging staat in het logboek en kan worden teruggedraaid.',
+  reverted: 'Teruggedraaid in Google Ads.',
+  automation: 'Instellingen voor automatisch doorvoeren opgeslagen.'
 };
+const SOURCE: Record<string, string> = { auto: 'Automatisch', app: 'Via de app', manual: 'Handmatig' };
 
 export default async function AccountPage({ params, searchParams }: { params: { id: string }; searchParams: { m?: string; e?: string } }) {
   await requireTeam();
@@ -27,14 +31,16 @@ export default async function AccountPage({ params, searchParams }: { params: { 
   if (!a) notFound();
 
   const period = currentPeriod();
-  const [{ data: cards }, { data: camps }, { data: log }, { data: checks }] = await Promise.all([
+  const [{ data: cards }, { data: camps }, { data: log }, { data: checks }, { data: prefs }] = await Promise.all([
     sb.from('action_cards').select('*').eq('account_id', a.id).eq('status', 'open'),
     sb.from('campaign_stats').select('*').eq('account_id', a.id).order('cost30', { ascending: false }),
     sb.from('changelog').select('*').eq('account_id', a.id).order('applied_at', { ascending: false }).limit(20),
-    sb.from('checklist_checks').select('item_key,checked_at').eq('account_id', a.id).eq('period', period)
+    sb.from('checklist_checks').select('item_key,checked_at').eq('account_id', a.id).eq('period', period),
+    sb.from('account_automation').select('action_key,enabled').eq('account_id', a.id)
   ]);
-  const rankOf = (c: { ai_notes?: { rank?: number } | null }) => c.ai_notes?.rank ?? 999;
-  const open = (cards ?? []).sort((x, y) => rankOf(x) - rankOf(y) || PRIO[x.prio] - PRIO[y.prio] || Number(y.impact_value) - Number(x.impact_value));
+  const open = orderCards(cards ?? []);
+  const disabledAuto = new Set((prefs ?? []).filter((p) => !p.enabled).map((p) => p.action_key));
+  const autoKeys = Object.entries(ACTION_INFO).filter(([, v]) => v.tier === 'auto');
   const done = new Set((checks ?? []).map((c) => c.item_key));
   const partial = a.last_error?.startsWith('Deel van');
   const cs = camps ?? [];
@@ -76,12 +82,6 @@ export default async function AccountPage({ params, searchParams }: { params: { 
         {a.last_error && !partial && <div className="alert err">Laatste sync gaf een fout: {a.last_error}</div>}
         {a.last_error && partial && <details className="alert info"><summary style={{ cursor: 'pointer' }}>Een paar checks konden niet draaien voor dit account</summary><p style={{ margin: '8px 0 0', fontSize: 13 }}>{a.last_error}</p></details>}
 
-        {a.ai_summary && (
-          <section className="card" style={{ borderLeft: 0, background: 'var(--cream)', display: 'flex', gap: 16, alignItems: 'flex-start' }}>
-            <span className="pill hoog" style={{ marginTop: 2 }}>Vandaag eerst</span>
-            <p style={{ margin: 0, fontSize: 15, lineHeight: 1.55 }}>{a.ai_summary}</p>
-          </section>
-        )}
 
         <section className="card dark grid g6" aria-label="Resultaat 30 dagen">
           <div><div className="stat-label">Kosten 30 dagen</div><div style={{ fontSize: 20, fontWeight: 700 }}>{eur(cost)}</div></div>
@@ -117,14 +117,16 @@ export default async function AccountPage({ params, searchParams }: { params: { 
                 <div style={{ flex: '999 1 520px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <h3 style={{ fontSize: 19, lineHeight: 1.3 }}>{c.title}</h3>
                   <p style={{ margin: 0, fontSize: 14, lineHeight: 1.55, color: '#3d4659' }}>{c.why_team}</p>
-                  {c.ai_notes?.toelichting && <p style={{ margin: 0, fontSize: 14, lineHeight: 1.55 }}><strong>Toelichting:</strong> {c.ai_notes.toelichting}</p>}
                   {c.change_text && <div className="change">{c.change_text}</div>}
-                  {c.ai_notes?.stappen?.length > 0 && (
-                    <ol style={{ margin: 0, paddingLeft: 20, fontSize: 14, lineHeight: 1.6 }}>
-                      {c.ai_notes.stappen.map((st: string, i: number) => <li key={i}>{st}</li>)}
-                    </ol>
+                  {(c.warnings ?? []).map((w: string, i: number) => <div key={i} className={`alert ${w.startsWith('Automatisch doorvoeren mislukt') ? 'err' : 'info'}`} style={{ fontSize: 13 }}><strong>Let op:</strong> {w}</div>)}
+                  {(methodiekFor(c.detector)?.stappen?.length ?? 0) > 0 && (
+                    <details>
+                      <summary style={{ cursor: 'pointer', fontSize: 14, fontWeight: 700 }}>Vervolgstappen volgens de methodiek</summary>
+                      <ol style={{ margin: '8px 0 0', paddingLeft: 20, fontSize: 14, lineHeight: 1.6 }}>
+                        {methodiekFor(c.detector)!.stappen.map((st, i) => <li key={i}>{st}</li>)}
+                      </ol>
+                    </details>
                   )}
-                  {c.ai_notes?.let_op && <div className="alert info" style={{ fontSize: 13 }}><strong>Let op:</strong> {c.ai_notes.let_op}</div>}
                   <span className="small">Methodiek: {c.sop_url
                     ? <a href={c.sop_url} target="_blank" rel="noreferrer" style={{ fontWeight: 700 }}>{c.sop_ref} ↗</a>
                     : <strong style={{ color: 'var(--navy)' }}>{c.sop_ref}</strong>}</span>
@@ -135,10 +137,23 @@ export default async function AccountPage({ params, searchParams }: { params: { 
                     <div style={{ fontSize: 20, fontWeight: 700 }}>{c.impact_label}</div>
                     <div className="small" style={{ marginTop: 4 }}>Zekerheid: <strong style={{ color: 'var(--navy)' }}>{c.confidence}</strong></div>
                   </div>
+                  {(() => {
+                    const key = actionKeyFor(c);
+                    if (!key) return null;
+                    const tier = ACTION_INFO[key].tier;
+                    return (
+                      <form action={applyCardAction} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <input type="hidden" name="card_id" value={c.id} />
+                        <input type="hidden" name="account_id" value={a.id} />
+                        <button className="btn navy" type="submit">Doorvoeren in Google Ads</button>
+                        <span className="small">{tier === 'auto' ? (a.automation_enabled && !disabledAuto.has(key) ? 'Gaat vannacht automatisch, of nu met deze knop' : 'Automatisch staat uit voor dit account') : 'Proefrun eerst, daarna doorvoeren. Terugdraaien kan.'}</span>
+                      </form>
+                    );
+                  })()}
                   <form action={decideCard} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <input type="hidden" name="card_id" value={c.id} />
                     <input type="hidden" name="account_id" value={a.id} />
-                    <button className="btn" type="submit" name="decision" value="applied">Doorgevoerd</button>
+                    <button className="btn" type="submit" name="decision" value="applied">{actionKeyFor(c) ? 'Al handmatig gedaan' : 'Doorgevoerd'}</button>
                     <div className="row" style={{ gap: 8, flexWrap: 'nowrap' }}>
                       <input name="reason" placeholder="Reden (optioneel)" aria-label="Reden van afwijzen" style={{ flex: 1, minWidth: 0, font: 'inherit', fontSize: 13, minHeight: 40, padding: '0 10px', border: '1px solid #cfd4de', borderRadius: 8 }} />
                       <button className="btn ghost" type="submit" name="decision" value="rejected">Afwijzen</button>
@@ -148,6 +163,27 @@ export default async function AccountPage({ params, searchParams }: { params: { 
               </div>
             </article>
           ))}
+        </section>
+
+        <section id="automatisering" className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <form action={saveAutomation} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <input type="hidden" name="account_id" value={a.id} />
+            <div className="row between">
+              <h2 style={{ fontSize: 18 }}>Automatisch doorvoeren</h2>
+              <label className="row" style={{ gap: 8, fontWeight: 700 }}>
+                <input type="checkbox" name="automation_enabled" defaultChecked={a.automation_enabled} style={{ width: 20, height: 20 }} /> Aan voor dit account
+              </label>
+            </div>
+            <p className="small" style={{ margin: 0 }}>Deze acties voert de nachtrun zelf door, maximaal 5 per nacht, met proefrun vooraf en terugdraaien in het logboek. Bod en budgetwijzigingen gaan nooit automatisch.</p>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 8 }}>
+              {autoKeys.map(([k, v]) => (
+                <label key={k} className="row" style={{ gap: 10, fontSize: 14, border: '1px solid var(--line)', borderRadius: 10, padding: '10px 12px' }}>
+                  <input type="checkbox" name={`a_${k}`} defaultChecked={!disabledAuto.has(k)} style={{ width: 18, height: 18 }} /> {v.label}
+                </label>
+              ))}
+            </div>
+            <button className="btn navy" type="submit" style={{ alignSelf: 'flex-start' }}>Opslaan</button>
+          </form>
         </section>
 
         <section id="checklist" className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -191,7 +227,7 @@ export default async function AccountPage({ params, searchParams }: { params: { 
           </form>
 
           <div style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <h2 style={{ fontSize: 18 }}>Logboek</h2>
+            <h2 id="logboek" style={{ fontSize: 18 }}>Logboek</h2>
             <div className="scroll">
               <table className="t">
                 <thead><tr><th scope="col" style={{ width: '16%' }}>Datum</th><th scope="col" style={{ width: '60%' }}>Wijziging</th><th scope="col" style={{ width: '24%' }}>Meting</th></tr></thead>
@@ -199,8 +235,17 @@ export default async function AccountPage({ params, searchParams }: { params: { 
                   {(log ?? []).length === 0 && <tr><td colSpan={3} className="small">Nog niets doorgevoerd.</td></tr>}
                   {(log ?? []).map((l) => (
                     <tr key={l.id}>
-                      <td>{dateNl(l.applied_at)}</td>
-                      <td>{l.description}</td>
+                      <td>{dateNl(l.applied_at)}<div className="small">{SOURCE[l.source ?? 'manual'] ?? 'Handmatig'}</div></td>
+                      <td>
+                        {l.description}
+                        {l.undo && !l.reverted_at && (
+                          <form action={revertAction} style={{ marginTop: 6 }}>
+                            <input type="hidden" name="changelog_id" value={l.id} />
+                            <input type="hidden" name="account_id" value={a.id} />
+                            <button type="submit" style={{ font: 'inherit', fontSize: 13, background: 'none', border: 0, padding: 0, color: 'var(--navy)', textDecoration: 'underline', cursor: 'pointer' }}>Terugdraaien</button>
+                          </form>
+                        )}
+                      </td>
                       <td>
                         {l.verdict
                           ? <strong className={String(l.verdict).startsWith('Werkt') ? 's-green' : String(l.verdict).startsWith('Slechter') ? 's-red' : 's-amber'}>{l.verdict}</strong>

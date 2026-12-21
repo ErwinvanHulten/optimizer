@@ -7,7 +7,8 @@ import { runDetectors, scoreFrom, type Account, type Campaign } from './detector
 import { runSettingsChecks } from './detectors/settings';
 import { getSettings } from './gads-settings';
 import { methodiekFor } from './methodiek';
-import { enrichAccount } from './ai';
+import { runAutomations } from './automation';
+import { warningsFor } from './warnings';
 import { measureDue } from './measure';
 
 export const parseBrandTerms = (s: string | null | undefined) =>
@@ -64,7 +65,8 @@ export async function runAccount(accountId: string) {
 
     // Ruwe data opslaan (vervangen per run)
     await sb.from('campaign_stats').delete().eq('account_id', acc.id);
-    if (campaigns.length) await sb.from('campaign_stats').insert(campaigns.map((c) => ({ account_id: acc.id, ...c, updated_at: new Date().toISOString() })));
+    const statusById = new Map((settings.campaigns ?? []).map((c) => [c.id, c.systemStatus]));
+    if (campaigns.length) await sb.from('campaign_stats').insert(campaigns.map((c) => ({ account_id: acc.id, ...c, bidding_status: statusById.get(c.campaign_id) ?? null, updated_at: new Date().toISOString() })));
     await sb.from('daily_stats').delete().eq('account_id', acc.id);
     for (let i = 0; i < daily.length; i += 500) {
       await sb.from('daily_stats').insert(daily.slice(i, i + 500).map((d) => ({ account_id: acc.id, ...d })));
@@ -104,6 +106,11 @@ export async function runAccount(accountId: string) {
       ...runSettingsChecks({ account, campaigns, s: settings, brandTerms, negatives: negKw.negatives, keywords: negKw.keywords, learningDays })
     ].map((d) => ({ ...d, sop_url: d.sop_url ?? methodiekFor(d.detector)?.url ?? null }));
 
+    // Data gedreven waarschuwingen per kaart
+    const statMap = new Map(campaigns.map((c) => [c.campaign_id, { campaign_id: c.campaign_id, name: c.name, bidding_status: statusById.get(c.campaign_id) ?? null, conv30: c.conv30 }]));
+    const { data: recentChanges } = await sb.from('changelog').select('applied_at,details,baseline').eq('account_id', acc.id).gte('applied_at', new Date(Date.now() - 14 * 86400000).toISOString()).is('reverted_at', null);
+    for (const d of drafts) (d as Record<string, unknown>).warnings = warningsFor(d, statMap, recentChanges ?? []);
+
     // Kaarten bijwerken: open kaart met zelfde fingerprint updaten, onlangs besliste niet opnieuw tonen
     const { data: existing } = await sb.from('action_cards').select('id,fingerprint,status,decided_at').eq('account_id', acc.id).in('status', ['open', 'applied', 'rejected', 'approved']);
     const now = Date.now();
@@ -128,12 +135,15 @@ export async function runAccount(accountId: string) {
       last_error: settings.errors.length ? `Deel van de checks overgeslagen: ${settings.errors.join(' | ')}`.slice(0, 500) : null
     }).eq('id', acc.id);
 
-    // AI laag en meting: fouten hier mogen de run niet breken
-    try { await enrichAccount(acc.id); } catch (e) {
-      await sb.from('accounts').update({ ai_summary: `AI laag gaf een fout: ${(e as Error).message}`.slice(0, 500), ai_updated_at: new Date().toISOString() }).eq('id', acc.id);
+    // Automatische acties en meting: fouten hier mogen de run niet breken
+    let auto = { applied: 0 } as { applied: number; errors?: string[] };
+    try { auto = await runAutomations(acc.id); } catch (e) { console.error('automatisering', e); }
+    if (auto.applied) {
+      const { data: still } = await sb.from('action_cards').select('prio').eq('account_id', acc.id).eq('status', 'open');
+      await sb.from('accounts').update({ score: scoreFrom(still ?? []) }).eq('id', acc.id);
     }
     try { await measureDue(acc.id); } catch (e) { console.error('meting', e); }
-    return { cards: drafts.length };
+    return { cards: drafts.length, auto: auto.applied };
   } catch (e) {
     const msg = errorText(e);
     await sb.from('accounts').update({ last_error: msg.slice(0, 500), last_synced_at: new Date().toISOString() }).eq('id', acc.id);

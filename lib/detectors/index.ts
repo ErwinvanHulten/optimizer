@@ -130,11 +130,21 @@ function ngrams(term: string) {
 }
 
 function ngramWaste({ account, campaigns, searchTerms, negatives, keywords, brandTerms = [] }: DetectorInput): CardDraft[] {
-  const totCost = campaigns.reduce((s, c) => s + c.cost30, 0);
+  // Drempel volgens PPC OS: CPA accounts 2x target CPA, ROAS accounts 2x gemiddelde orderwaarde, zonder conversies
   const totConv = campaigns.reduce((s, c) => s + c.conv30, 0);
-  const refCpa = account.model === 'leadgen' && account.target_cpa ? account.target_cpa : (totConv > 0 ? totCost / totConv : null);
-  if (!refCpa || !searchTerms.length) return [];
-  const threshold = Math.max(15, refCpa * RULES.termCostFactor);
+  const totValue = campaigns.reduce((s, c) => s + c.value30, 0);
+  const totCost = campaigns.reduce((s, c) => s + c.cost30, 0);
+  let ref: number | null = null; let refLabel = '';
+  if (account.model === 'leadgen') {
+    ref = account.target_cpa ?? (totConv > 0 ? totCost / totConv : null); refLabel = 'target CPA';
+  } else {
+    ref = totConv > 0 ? totValue / totConv : null; refLabel = 'gemiddelde orderwaarde';
+  }
+  if (!ref || !searchTerms.length) return [];
+  const refCpa = ref;
+  const threshold = Math.max(15, ref * 2);
+  // merktermen eerst uit de data
+  searchTerms = searchTerms.filter((t) => !brandTerms.some((b) => t.term.includes(b)));
 
   // zoektermen over campagnes heen samenvoegen
   const terms = new Map<string, { cost: number; conv: number; clicks: number }>();
@@ -156,7 +166,7 @@ function ngramWaste({ account, campaigns, searchTerms, negatives, keywords, bran
   const kw = [...keywords];
   const blocked = (g: string) => negatives.has(g) || kw.some((k) => (' ' + k + ' ').includes(' ' + g + ' ')) || brandTerms.some((b) => g.includes(b) || b.includes(g));
   let cands = [...grams.entries()]
-    .filter(([g, v]) => v.conv === 0 && !converting.has(g) && v.cost >= threshold && v.terms.length >= 2 && !blocked(g))
+    .filter(([g, v]) => v.conv === 0 && !converting.has(g) && v.cost >= threshold && v.terms.length >= 3 && !blocked(g))
     .sort((a, b) => b[1].cost - a[1].cost);
   // langere combinaties weglaten als een kortere ze al dekt
   const chosen: [string, { cost: number; conv: number; terms: string[] }][] = [];
@@ -170,9 +180,9 @@ function ngramWaste({ account, campaigns, searchTerms, negatives, keywords, bran
   const total = [...covered].reduce((s, t) => s + (terms.get(t)?.cost ?? 0), 0);
   const saving = total * 0.8;
   return [{
-    fingerprint: 'searchterms:ngram', detector: 'ngram_waste', module: 'Zoektermen', prio: total >= refCpa * 5 ? 'hoog' : 'middel',
+    fingerprint: 'searchterms:ngram', detector: 'ngram_waste', module: 'Zoektermen', prio: total >= refCpa * 3 ? 'hoog' : 'middel',
     title: `Sluit ${chosen.length} woordcombinaties uit die samen ${eur(total)} kostten zonder conversie`,
-    why_team: `N-gram analyse over ${terms.size} zoektermen (30 dagen). Drempel: ${eur(threshold)} zonder conversie per combinatie (2x referentie CPA ${eur(refCpa)}), minimaal 2 zoektermen. Combinaties die ook in converterende termen of actieve zoekwoorden zitten zijn weggelaten. Check de conversievertraging voor je doorvoert.`,
+    why_team: `N-gram analyse over ${terms.size} zoektermen (30 dagen). Drempel: ${eur(threshold)} zonder conversie per combinatie (2x ${refLabel} ${eur(refCpa)}), minimaal 3 verschillende zoektermen. Merktermen, combinaties uit converterende termen en actieve zoekwoorden zijn weggelaten.`,
     title_client: 'Stoppen met zoekopdrachten die niets opleveren',
     why_client: `Zoekopdrachten met bepaalde woorden kostten de afgelopen maand samen ${eur(total)} zonder verkoop of aanvraag. We sluiten die woorden uit, zodat het budget naar betere zoekopdrachten gaat.`,
     change_text: `Gedeelde lijst "Niet converterend (N-gram)", matchtype woordgroep, koppelen aan alle zoek, Shopping en PMax campagnes\n${chosen.map(([g, v]) => `"${g}"   ${eur(v.cost)} · ${v.terms.length} zoektermen`).join('\n')}`,

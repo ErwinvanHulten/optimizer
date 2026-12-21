@@ -1,0 +1,99 @@
+// Automatisch doorvoeren en doorvoeren na akkoord, met veiligheidsregels en logboek.
+import { supabaseAdmin } from './supabase/admin';
+import { ACTION_INFO, actionKeyFor, orderCards, type ActionKey } from './methodiek';
+import { executeSafely, revert, type Undo } from './mutations';
+import { errorText } from './gads';
+
+export const MAX_AUTO_PER_NIGHT = 5;
+const BID_BUDGET: ActionKey[] = ['budget_shift', 'troas', 'tcpa', 'geo'];
+
+const parseBrand = (s: string | null | undefined) => String(s ?? '').split(/[,\n;]/).map((t) => t.trim().toLowerCase()).filter((t) => t.length >= 2);
+
+// Veiligheidscheck: geen bod, budget of locatiewijziging op een campagne die leert of recent is aangepast
+export async function safetyBlock(accountId: string, key: ActionKey, card: { campaign_id: string | null; change: any }): Promise<string | null> {
+  if (!BID_BUDGET.includes(key)) return null;
+  const sb = supabaseAdmin();
+  const ids = [card.campaign_id, card.change?.from, card.change?.to, ...(card.change?.campaigns ?? [])].filter(Boolean).map(String);
+  if (!ids.length) return null;
+  const { data: stats } = await sb.from('campaign_stats').select('campaign_id,name,bidding_status').eq('account_id', accountId).in('campaign_id', ids);
+  const learning = (stats ?? []).filter((s) => String(s.bidding_status ?? '').includes('LEARNING'));
+  if (learning.length) return `${learning.map((s) => s.name).join(', ')} staat in een leerfase`;
+  const since = new Date(Date.now() - 14 * 86400000).toISOString();
+  const { data: recent } = await sb.from('changelog').select('baseline,details,action_type').eq('account_id', accountId).gte('applied_at', since).is('reverted_at', null);
+  const touched = (recent ?? []).filter((r) => {
+    const rIds: string[] = [...((r.details as any)?.ids ?? []), (r.baseline as any)?.campaign_id].filter(Boolean).map(String);
+    return (BID_BUDGET.includes(r.action_type as ActionKey) || !r.action_type) && ids.some((id) => rIds.includes(id));
+  });
+  if (touched.length) return 'Er is de laatste 14 dagen al een bod, budget of locatiewijziging op deze campagne doorgevoerd';
+  return null;
+}
+
+async function baselineFor(accountId: string, campaignId: string | null) {
+  const sb = supabaseAdmin();
+  if (campaignId) {
+    const { data } = await sb.from('campaign_stats').select('cost14,conv14,value14').eq('account_id', accountId).eq('campaign_id', campaignId).maybeSingle();
+    if (data) return { ...data, campaign_id: campaignId };
+  }
+  const { data } = await sb.from('campaign_stats').select('cost14,conv14,value14').eq('account_id', accountId);
+  const sum = (k: 'cost14' | 'conv14' | 'value14') => (data ?? []).reduce((t, r) => t + Number(r[k] || 0), 0);
+  return { cost14: sum('cost14'), conv14: sum('conv14'), value14: sum('value14'), campaign_id: null };
+}
+
+// Eén kaart doorvoeren (door de app). source: 'auto' (nachtrun) of 'app' (knop Doorvoeren)
+export async function applyCard(cardId: string, source: 'auto' | 'app', userId: string | null) {
+  const sb = supabaseAdmin();
+  const { data: card } = await sb.from('action_cards').select('*').eq('id', cardId).single();
+  if (!card || card.status !== 'open') throw new Error('Kaart is niet meer open');
+  const key = actionKeyFor(card);
+  if (!key) throw new Error('Deze kaart kan niet automatisch worden doorgevoerd');
+  const { data: acc } = await sb.from('accounts').select('id,customer_id,brand_terms').eq('id', card.account_id).single();
+  if (!acc) throw new Error('Account niet gevonden');
+  const block = await safetyBlock(acc.id, key, card);
+  if (block) throw new Error(`Niet doorgevoerd: ${block}`);
+
+  const baseline = await baselineFor(acc.id, card.campaign_id);
+  const result = await executeSafely(key, acc.customer_id, card, parseBrand(acc.brand_terms));
+  const now = new Date().toISOString();
+  await sb.from('action_cards').update({ status: 'applied', decided_by: userId, decided_at: now }).eq('id', card.id);
+  await sb.from('changelog').insert({
+    account_id: acc.id, card_id: card.id, description: result.description, applied_by: userId, applied_at: now,
+    measure_at: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
+    baseline, source, action_type: key, undo: result.undo, details: { ...(result.details ?? {}), ids: [card.campaign_id, card.change?.from, card.change?.to].filter(Boolean) }
+  });
+  return result;
+}
+
+export async function revertChange(changelogId: string, userId: string) {
+  const sb = supabaseAdmin();
+  const { data: row } = await sb.from('changelog').select('id,account_id,undo,reverted_at,card_id').eq('id', changelogId).single();
+  if (!row || !row.undo || row.reverted_at) throw new Error('Deze wijziging kan niet (meer) worden teruggedraaid');
+  const { data: acc } = await sb.from('accounts').select('customer_id').eq('id', row.account_id).single();
+  if (!acc) throw new Error('Account niet gevonden');
+  await revert(acc.customer_id, row.undo as Undo);
+  await sb.from('changelog').update({ reverted_at: new Date().toISOString(), reverted_by: userId, verdict: 'Teruggedraaid' }).eq('id', row.id);
+  if (row.card_id) await sb.from('action_cards').update({ status: 'rejected', reject_reason: 'Teruggedraaid', decided_by: userId, decided_at: new Date().toISOString() }).eq('id', row.card_id);
+}
+
+// Nachtrun: automatische acties voor dit account
+export async function runAutomations(accountId: string) {
+  const sb = supabaseAdmin();
+  const { data: acc } = await sb.from('accounts').select('id,automation_enabled').eq('id', accountId).single();
+  if (!acc?.automation_enabled) return { applied: 0 };
+  const { data: prefs } = await sb.from('account_automation').select('action_key,enabled').eq('account_id', accountId);
+  const disabled = new Set((prefs ?? []).filter((p) => !p.enabled).map((p) => p.action_key));
+  const { data: cards } = await sb.from('action_cards').select('*').eq('account_id', accountId).eq('status', 'open');
+  let applied = 0; const errors: string[] = [];
+  for (const card of orderCards(cards ?? [])) {
+    if (applied >= MAX_AUTO_PER_NIGHT) break;
+    const key = actionKeyFor(card);
+    if (!key || ACTION_INFO[key].tier !== 'auto' || disabled.has(key)) continue;
+    try { await applyCard(card.id, 'auto', null); applied++; }
+    catch (e) {
+      const msg = errorText(e);
+      errors.push(`${ACTION_INFO[key].label}: ${msg}`);
+      const w = Array.isArray(card.warnings) ? card.warnings : [];
+      await sb.from('action_cards').update({ warnings: [...w.filter((x: string) => !x.startsWith('Automatisch doorvoeren mislukt')), `Automatisch doorvoeren mislukt: ${msg}`.slice(0, 300)] }).eq('id', card.id);
+    }
+  }
+  return { applied, errors };
+}

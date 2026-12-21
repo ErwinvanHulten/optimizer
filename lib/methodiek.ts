@@ -1,31 +1,132 @@
-// Koppeling detector -> PPC OS document. Teksten zijn eigen samenvattingen, geen kopie van PPC OS.
-export type Methodiek = { sop: string; url: string; kern: string };
+// Methodiek per check: PPC OS document, kern en vervolgstappen.
+// Alle teksten zijn eigen samenvattingen op basis van de PPC OS knowledge base, geen kopie.
+// Groep bepaalt de volgorde: eerst meting, dan instellingen, dan structuur en zoektermen, dan budget en biedingen.
+export type Tier = 'auto' | 'akkoord' | 'handmatig';
+export type Methodiek = { sop: string; url: string; kern: string; stappen: string[]; groep: number };
 
 const B = 'https://os.ppcmastery.com';
 
 export const METHODIEK: Record<string, Methodiek> = {
-  budget_reallocation: { sop: 'SOP Handle Budget Limited Campaigns', url: `${B}/sops/sop-handle-budget-limited-campaigns`, kern: 'Eerst verspilling weg, dan budget weghalen bij campagnes die 30 dagen onder break even zitten (20 tot 30%), nooit bij de beste campagne.' },
-  ngram_waste: { sop: 'SOP Run N-gram Analysis', url: `${B}/sops/sop-run-n-gram-analysis`, kern: 'Uitsluiten op prestaties gaat via woordcombinaties over alle zoektermen heen, als woordgroep, nooit op één losse zoekterm. Combinaties die ook in converterende termen zitten blijven staan.' },
-  target_gap: { sop: 'Bid Strategy Health Checklist', url: `${B}/checklists/bid-strategy-health-checklist`, kern: 'Werkelijk binnen 20% van het target. Targets in stappen van 5 tot 10%, nooit meer dan 20% tegelijk, en niet tijdens een leerfase.' },
-  primary_conversions: { sop: 'Conversion Action Reference', url: `${B}/references/conversion-action-reference`, kern: 'Alleen macro conversies (aankoop, lead, belletje) primair. Micro conversies en dubbele metingen secundair.' },
-  tracking_drop: { sop: 'SOP Run a Daily Account Health Check', url: `${B}/sops/sop-run-a-daily-account-health-check`, kern: 'Nul conversies bij een account dat normaal converteert is altijd urgent: eerst de meting controleren.' },
-  no_impressions: { sop: 'SOP Run a Daily Account Health Check', url: `${B}/sops/sop-run-a-daily-account-health-check`, kern: 'Campagne die stilvalt: afkeuringen, budget, facturering en feed controleren.' },
-  pacing: { sop: 'Budget Pacing Reference', url: `${B}/references/budget-pacing-reference`, kern: 'Maandbudget binnen 10% op schema houden.' },
-  apps_not_excluded: { sop: 'Content Exclusion Guidelines', url: `${B}/guidelines/content-exclusion-guidelines`, kern: 'Alle app categorieën uitsluiten op accountniveau. Voor PMax kan het alleen daar.' },
-  no_placement_exclusions: { sop: 'Placement Performance Reference', url: `${B}/references/placement-performance-reference`, kern: 'Een uitsluitingslijst op accountniveau voor slechte en onveilige plaatsingen, die ook voor PMax geldt.' },
-  pmax_brand_exclusion: { sop: 'SOP Run PMax Ecommerce Optimization Cycle, merkbescherming', url: `${B}/sops/sop-run-pmax-ecommerce-optimization-cycle`, kern: 'Merk uitsluiten in PMax met merkuitsluitingen en een lijst met uitsluitingswoorden. Merk hoort in een eigen zoekcampagne.' },
-  pmax_brand_share: { sop: 'SOP Run PMax Ecommerce Optimization Cycle, zoektermen', url: `${B}/sops/sop-run-pmax-ecommerce-optimization-cycle`, kern: 'Merk onder 30% van de PMax vertoningen. Daarboven worden de resultaten opgeblazen door merkverkeer.' },
-  brand_campaign_missing: { sop: 'Brand Separation Reference', url: `${B}/references/brand-separation-reference`, kern: 'Een aparte merkcampagne met exacte merkzoekwoorden en voldoende budget.' },
-  display_on_search: { sop: 'Search Campaign Settings Guidelines', url: `${B}/guidelines/search-campaign-settings-guidelines`, kern: 'Display Netwerk uit op zoekcampagnes, dit is de grootste verspilling in instellingen.' },
-  search_partners: { sop: 'Search Campaign Settings Guidelines', url: `${B}/guidelines/search-campaign-settings-guidelines`, kern: 'Zoekpartners testen en uitzetten als ROAS of CPA in dat segment niet voldoet.' },
-  geo_presence: { sop: 'SOP Launch Standard Shopping Campaign', url: `${B}/sops/sop-launch-standard-shopping-campaign`, kern: 'Shopping op Aanwezigheid in plaats van Aanwezigheid of interesse.' },
-  pmax_asset_automation: { sop: 'PMax Configuration Guidelines', url: `${B}/guidelines/pmax-configuration-guidelines`, kern: 'Tekst aanpassen, URL uitbreiding, afbeelding en video verbetering en landingspagina afbeeldingen uit, tenzij bewust gekozen.' },
-  ai_max: { sop: 'Search Campaign Launch Checklist', url: `${B}/checklists/search-campaign-launch-checklist`, kern: 'AI Max alleen met merkinstellingen op unbranded, URL uitsluitingen en tekstrichtlijnen.' },
-  ad_rotation: { sop: 'Search Campaign Settings Guidelines', url: `${B}/guidelines/search-campaign-settings-guidelines`, kern: 'Advertentierotatie op Optimaliseren, behalve tijdens een experiment.' },
-  extensions: { sop: 'Search Campaign Health Checklist', url: `${B}/checklists/search-campaign-health-checklist`, kern: 'Minimaal 4 sitelinks en 4 callouts per campagne, plus gestructureerde fragmenten.' },
-  bidding_status: { sop: 'Account Health Checklist', url: `${B}/checklists/account-health-checklist`, kern: 'Geen biedstrategie op Beperkt of Verkeerd ingesteld. Leren moet te verklaren zijn uit een wijziging van de laatste 14 dagen.' },
-  auto_applied: { sop: 'Google Recommendations Management Guidelines', url: `${B}/guidelines/google-recommendations-management-guidelines`, kern: 'Automatisch toepassen van aanbevelingen uit, behalve geoptimaliseerde advertentierotatie.' },
-  merchant_disapproved: { sop: 'Feed Auditor', url: `${B}`, kern: 'Afgekeurde producten in Merchant Center oplossen via de bron of een aanvullende feed.' }
+  tracking_drop: { groep: 0, sop: 'SOP Run a Daily Account Health Check', url: `${B}/sops/sop-run-a-daily-account-health-check`,
+    kern: 'Nul conversies bij een account dat normaal converteert is altijd urgent.',
+    stappen: ['Doelen > Overzicht: staan alle primaire conversieacties op Actief?', 'Plaats een testbestelling of testaanvraag en controleer of de tag afgaat (Tag Assistant of GTM voorbeeld).', 'Controleer consent mode en recente wijzigingen aan de site, checkout of cookiebanner.', 'Geen bod of budgetwijzigingen tot de meting weer klopt.'] },
+  no_impressions: { groep: 0, sop: 'SOP Run a Daily Account Health Check', url: `${B}/sops/sop-run-a-daily-account-health-check`,
+    kern: 'Een campagne die stilvalt kost omzet: oorzaak zoeken voor er iets anders gebeurt.',
+    stappen: ['Bekijk de status van de campagne en de advertenties (afgekeurd, beperkt).', 'Controleer facturering en het account budget.', 'Bij Shopping of PMax: Merchant Center diagnose en feedstatus nalopen.'] },
+  primary_conversions: { groep: 0, sop: 'Conversion Action Reference', url: `${B}/references/conversion-action-reference`,
+    kern: 'Alleen macro conversies (aankoop, lead, belletje) primair. Micro conversies en dubbele metingen secundair.',
+    stappen: ['Doelen > Overzicht: noteer per primaire actie of het een macro of micro conversie is.', 'Zet micro conversies (winkelwagen, nieuwsbrief, paginaweergave) en dubbele metingen (GA4 naast Google Ads tag) op secundair.', 'Let op: bij een wisseling van primaire acties gaat de biedstrategie opnieuw leren. Plan dit niet vlak voor een piekperiode.'] },
+  merchant_disapproved: { groep: 0, sop: 'Merchant Center Reference', url: `${B}/references/merchant-center-reference`,
+    kern: 'Afgekeurde producten doen niet mee in Shopping en PMax.',
+    stappen: ['Merchant Center > Diagnose > Problemen met items: download het rapport.', 'Ontbrekende GTIN: aanvullen vanuit verpakking of fabrikant. Alleen bij maatwerk producten identifier_exists op false.', 'Prijs of voorraad wijkt af: feed vaker laten ophalen en automatische itemupdates aanzetten.', 'Los het op in de bron of via een aanvullende feed (Channable), niet met losse handmatige aanpassingen.'] },
+
+  apps_not_excluded: { groep: 1, sop: 'Content Exclusion Guidelines', url: `${B}/guidelines/content-exclusion-guidelines`,
+    kern: 'Alle app categorieën uitsluiten op accountniveau. Voor PMax kan het alleen daar.',
+    stappen: ['Accountniveau > Inhoud > Uitsluitingen > App categorieën: alle categorieën uitsluiten.', 'Uitzondering alleen bij een app installatie campagne.', 'Controleer na een week bij PMax > Waar advertenties werden getoond of er nog app plaatsingen tussen staan.'] },
+  no_placement_exclusions: { groep: 1, sop: 'Placement Performance Reference', url: `${B}/references/placement-performance-reference`,
+    kern: 'Eén uitsluitingslijst op accountniveau voor slechte plaatsingen, die ook voor PMax geldt.',
+    stappen: ['Gedeelde bibliotheek > Uitsluitingslijsten > Plaatsingen: maak een lijst aan.', 'Begin met geparkeerde domeinen, sites die alleen voor advertenties bestaan en riskante extensies (.click, .bid, .win).', 'Koppel de lijst op accountniveau en vul hem maandelijks aan vanuit het plaatsingsrapport.'] },
+  pmax_brand_exclusion: { groep: 1, sop: 'Brand Separation Reference', url: `${B}/references/brand-separation-reference`,
+    kern: 'Merk uitsluiten in PMax met merkuitsluitingen plus een lijst met merk uitsluitingswoorden.',
+    stappen: ['Per PMax campagne: Instellingen > Merkuitsluitingen > Specifieke merken uitsluiten, eigen merk en varianten.', 'Laat het vinkje uit dat Shopping toch toestaat op uitgesloten merken.', 'Merkuitsluitingen vangen geen typfouten en afkortingen: vul aan met een lijst met merk uitsluitingswoorden.', 'Controleer dat er een merkcampagne is die het merkverkeer opvangt.'] },
+  pmax_brand_share: { groep: 1, sop: 'SOP Run PMax Ecommerce Optimization Cycle', url: `${B}/sops/sop-run-pmax-ecommerce-optimization-cycle`,
+    kern: 'Merk onder 30% van de PMax vertoningen, anders zijn de resultaten opgeblazen door merkverkeer.',
+    stappen: ['PMax > Inzichten > Zoektermen: bekijk de merkcategorieën.', 'Merkuitsluiting controleren en aanvullen met nieuwe varianten en typfouten.', 'Vergelijk de merk CPC in PMax met die in de merkcampagne. Hoger in PMax betekent overbieden.'] },
+  brand_campaign_missing: { groep: 1, sop: 'Brand Separation Reference', url: `${B}/references/brand-separation-reference`,
+    kern: 'Merk apart in een eigen campagne, en brede merk uitsluitingen in alle niet merk zoekcampagnes.',
+    stappen: ['Merkcampagne met alle merkzoekwoorden: merknaam, merk plus product, typfouten.', 'Gedeelde lijst "Merk" met brede uitsluitingen koppelen aan alle niet merk zoekcampagnes.', 'Controleer in de zoektermen van niet merk campagnes of er nog merkverkeer doorlekt.'] },
+  display_on_search: { groep: 1, sop: 'Search Campaign Settings Guidelines', url: `${B}/guidelines/search-campaign-settings-guidelines`,
+    kern: 'Display Netwerk uit op zoekcampagnes: de grootste verspilling in instellingen.',
+    stappen: ['Campagne instellingen > Netwerken: Display Netwerk uitvinken.', 'Wil je display bereik, gebruik dan een aparte Demand Gen of Display campagne met eigen doelen.'] },
+  geo_presence: { groep: 1, sop: 'SOP Launch Standard Shopping Campaign', url: `${B}/sops/sop-launch-standard-shopping-campaign`,
+    kern: 'Shopping op Aanwezigheid, niet op Aanwezigheid of interesse.',
+    stappen: ['Campagne instellingen > Locaties > Locatieopties: Aanwezigheid.', 'Let op: een locatiewijziging kan een korte leerperiode geven. Niet combineren met bod of budgetwijzigingen.'] },
+  pmax_asset_automation: { groep: 1, sop: 'PMax Configuration Guidelines', url: `${B}/guidelines/pmax-configuration-guidelines`,
+    kern: 'Tekst aanpassen, URL uitbreiding, beeld en video verbetering en landingspagina afbeeldingen standaard uit.',
+    stappen: ['Campagne instellingen > Asset optimalisatie: alles uit, tenzij er bewust voor gekozen is.', 'Staat Tekst aanpassen bewust aan, zorg dan voor tekstrichtlijnen met uitgesloten termen.', 'Controleer in het asset rapport welke assets door Google AI zijn gemaakt.'] },
+  ai_max: { groep: 1, sop: 'Search Campaign Launch Checklist', url: `${B}/checklists/search-campaign-launch-checklist`,
+    kern: 'AI Max alleen met merkinstellingen, URL uitsluitingen en tekstrichtlijnen.',
+    stappen: ['Merkzoekopdrachten op "alleen zonder merk" of gecontroleerd, nooit op alle relevante zoekopdrachten.', 'URL uitbreiding alleen aan met uitsluitingen of een paginafeed.', 'Eerste weken wekelijks de zoektermen met kop en landingspagina nalopen.'] },
+  auto_applied: { groep: 1, sop: 'Google Recommendations Management Guidelines', url: `${B}/guidelines/google-recommendations-management-guidelines`,
+    kern: 'Automatisch toepassen van aanbevelingen uit, behalve geoptimaliseerde advertentierotatie.',
+    stappen: ['Aanbevelingen > Automatisch toepassen: alles uit behalve geoptimaliseerde advertentierotatie.', 'Wijzigingsgeschiedenis filteren op "Automatisch toegepaste aanbeveling" en terugdraaien wat niet past.'] },
+
+  ngram_waste: { groep: 2, sop: 'SOP Run N-gram Analysis', url: `${B}/sops/sop-run-n-gram-analysis`,
+    kern: 'Uitsluiten op prestaties via woordcombinaties over alle zoektermen heen, nooit op één losse zoekterm.',
+    stappen: ['Controleer per combinatie de onderliggende zoektermen: zit er een goede tussen, dan niet uitsluiten.', 'Voeg toe aan de gedeelde lijst "Niet converterend (N-gram)" als woordgroep.', 'Koppel de lijst aan alle zoek, Shopping en PMax campagnes waar het patroon speelt.', 'Deze lijst eens per jaar nalopen.'] },
+  search_partners: { groep: 2, sop: 'Search Campaign Settings Guidelines', url: `${B}/guidelines/search-campaign-settings-guidelines`,
+    kern: 'Zoekpartners uitzetten als ROAS of CPA in dat segment niet voldoet.',
+    stappen: ['Segmenteer de campagne op Netwerk (met zoekpartners) en vergelijk ROAS of CPA.', 'Onder de grens: Instellingen > Netwerken > Google zoekpartners uit.'] },
+  extensions: { groep: 2, sop: 'Search Campaign Health Checklist', url: `${B}/checklists/search-campaign-health-checklist`,
+    kern: 'Minimaal 4 sitelinks en 4 callouts per campagne, plus gestructureerde fragmenten.',
+    stappen: ['Voeg sitelinks toe naar de belangrijkste categorieën en service pagina\'s.', 'Callouts met concrete voordelen die op de site staan (verzending, retour, service).', 'Gestructureerde fragmenten voor merken, typen of diensten.'] },
+  ad_rotation: { groep: 2, sop: 'Search Campaign Settings Guidelines', url: `${B}/guidelines/search-campaign-settings-guidelines`,
+    kern: 'Advertentierotatie op Optimaliseren, behalve tijdens een experiment.',
+    stappen: ['Advertentiegroep instellingen > Advertentierotatie: Optimaliseren.'] },
+
+  budget_reallocation: { groep: 3, sop: 'SOP Handle Budget Limited Campaigns', url: `${B}/sops/sop-handle-budget-limited-campaigns`,
+    kern: 'Eerst verspilling weg, dan budget weghalen bij campagnes die 30 dagen onder break even zitten, nooit bij de beste campagne.',
+    stappen: ['Controleer dat de zoektermen en N-gram uitsluitingen van de donor campagne zijn bijgewerkt.', 'Verlaag de donor met maximaal 30% en verhoog de ontvanger met maximaal x1,3.', 'Daarna twee weken niets aan beide campagnes wijzigen en de meting afwachten.'] },
+  target_gap: { groep: 3, sop: 'Bid Strategy Health Checklist', url: `${B}/checklists/bid-strategy-health-checklist`,
+    kern: 'Werkelijk binnen 20% van het target. Stappen van 5 tot 10%, nooit meer dan 20% tegelijk, niet tijdens leren.',
+    stappen: ['Controleer dat de campagne niet in leren staat en de laatste 14 dagen niet is aangepast.', 'Pas het target aan met maximaal 10%.', 'Wacht een tot twee conversiecycli voor je opnieuw bijstuurt.'] },
+  pacing: { groep: 3, sop: 'Budget Pacing Reference', url: `${B}/references/budget-pacing-reference`,
+    kern: 'Maandbudget binnen 10% op schema. Google mag per dag tot 2x het dagbudget uitgeven, per maand nooit meer dan 30,4x.',
+    stappen: ['Bereken het resterende dagbudget: resterend maandbudget gedeeld door de resterende dagen.', 'Pas dagbudgetten aan, eerst bij campagnes onder de winstgrens.', 'Wijzig budgetten niet meer dan 30% per keer.'] },
+  bidding_status: { groep: 3, sop: 'Account Health Checklist', url: `${B}/checklists/account-health-checklist`,
+    kern: 'Geen biedstrategie op Beperkt of Verkeerd ingesteld. Leren moet te verklaren zijn uit een recente wijziging.',
+    stappen: ['Open de biedstrategie en lees de statusmelding.', 'Verkeerd ingesteld: los de genoemde oorzaak op (conversieacties, gedeeld budget, strategietype).', 'Leert al lang: niets meer wijzigen, conversievolume controleren en eventueel campagnes samenvoegen.'] }
 };
 
 export const methodiekFor = (detector: string): Methodiek | undefined => METHODIEK[detector];
+
+// Welke kaarten de app zelf kan doorvoeren, en op welk niveau
+export type ActionKey = 'apps' | 'display_off' | 'ngram' | 'brand_negatives' | 'geo' | 'pmax_automation' | 'rotation'
+  | 'budget_shift' | 'troas' | 'tcpa' | 'partners_off' | 'conversions';
+
+export const ACTION_INFO: Record<ActionKey, { label: string; tier: Tier }> = {
+  apps: { label: 'Mobiele apps uitsluiten', tier: 'auto' },
+  display_off: { label: 'Display Netwerk uit op zoekcampagnes', tier: 'auto' },
+  ngram: { label: 'N-gram uitsluitingen toevoegen', tier: 'auto' },
+  brand_negatives: { label: 'Merk uitsluiten in niet merk campagnes', tier: 'auto' },
+  geo: { label: 'Locatie op Aanwezigheid', tier: 'auto' },
+  pmax_automation: { label: 'PMax asset automatisering uit', tier: 'auto' },
+  rotation: { label: 'Advertentierotatie op Optimaliseren', tier: 'auto' },
+  budget_shift: { label: 'Budget verschuiven', tier: 'akkoord' },
+  troas: { label: 'tROAS aanpassen', tier: 'akkoord' },
+  tcpa: { label: 'tCPA aanpassen', tier: 'akkoord' },
+  partners_off: { label: 'Zoekpartners uit', tier: 'akkoord' },
+  conversions: { label: 'Conversieactie naar secundair', tier: 'akkoord' }
+};
+
+export function actionKeyFor(card: { detector: string; fingerprint: string; change?: any }): ActionKey | null {
+  switch (card.detector) {
+    case 'apps_not_excluded': return 'apps';
+    case 'display_on_search': return 'display_off';
+    case 'ngram_waste': return 'ngram';
+    case 'brand_campaign_missing': return card.fingerprint === 'settings:brand_negatives' ? 'brand_negatives' : null;
+    case 'geo_presence': return 'geo';
+    case 'pmax_asset_automation': return 'pmax_automation';
+    case 'ad_rotation': return 'rotation';
+    case 'budget_reallocation': return 'budget_shift';
+    case 'target_gap': return card.change?.type === 'tcpa' ? 'tcpa' : 'troas';
+    case 'search_partners': return 'partners_off';
+    case 'primary_conversions': return (card.change?.suspects?.length ?? 0) > 0 ? 'conversions' : null;
+    default: return null;
+  }
+}
+
+const CONF: Record<string, number> = { hoog: 1, middel: 0.7, laag: 0.4 };
+const PRIO: Record<string, number> = { kritiek: 0, hoog: 1, middel: 2, laag: 3 };
+
+// Vaste volgorde: kritiek eerst, dan groep (meting > instellingen > structuur > biedingen), dan prioriteit, dan impact x zekerheid
+export function orderCards<T extends { prio: string; detector: string; impact_value: number | string | null; confidence: string | null }>(cards: T[]): T[] {
+  return [...cards].sort((a, b) => {
+    const ka = a.prio === 'kritiek' ? 0 : 1, kb = b.prio === 'kritiek' ? 0 : 1;
+    if (ka !== kb) return ka - kb;
+    const ga = METHODIEK[a.detector]?.groep ?? 9, gb = METHODIEK[b.detector]?.groep ?? 9;
+    if (ga !== gb) return ga - gb;
+    if (PRIO[a.prio] !== PRIO[b.prio]) return PRIO[a.prio] - PRIO[b.prio];
+    return Number(b.impact_value || 0) * (CONF[b.confidence ?? 'middel'] ?? 0.7) - Number(a.impact_value || 0) * (CONF[a.confidence ?? 'middel'] ?? 0.7);
+  });
+}

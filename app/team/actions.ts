@@ -7,6 +7,8 @@ import { supabaseServer } from '@/lib/supabase/server';
 import { cleanCid } from '@/lib/format';
 import { sendLinkInvite, getAccountInfo, errorText } from '@/lib/gads';
 import { runAccount, refreshLinkStatus } from '@/lib/pipeline';
+import { applyCard, revertChange } from '@/lib/automation';
+import { actionKeyFor, ACTION_INFO } from '@/lib/methodiek';
 
 const numOrNull = (v: FormDataEntryValue | null, div = 1) => {
   const s = String(v ?? '').replace(',', '.').trim();
@@ -117,7 +119,10 @@ export async function decideCard(fd: FormData) {
       baseline = { cost14: sum('cost14'), conv14: sum('conv14'), value14: sum('value14'), campaign_id: null };
     }
     const measure = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
-    await sb.from('changelog').insert({ account_id: accountId, card_id: id, description: card.title, applied_by: p.id, measure_at: measure, baseline });
+    await sb.from('changelog').insert({
+      account_id: accountId, card_id: id, description: card.title, applied_by: p.id, measure_at: measure, baseline,
+      source: 'manual', action_type: actionKeyFor(card), details: { ids: [card.campaign_id, card.change?.from, card.change?.to].filter(Boolean) }
+    });
   } else {
     await sb.from('action_cards').update({
       status: 'rejected', decided_by: p.id, decided_at: new Date().toISOString(),
@@ -142,4 +147,33 @@ export async function toggleChecklist(fd: FormData) {
   }
   revalidatePath(`/team/accounts/${accountId}`);
   redirect(`/team/accounts/${accountId}#checklist`);
+}
+
+export async function applyCardAction(fd: FormData) {
+  const p = await requireTeam();
+  const accountId = String(fd.get('account_id'));
+  try { await applyCard(String(fd.get('card_id')), 'app', p.id); }
+  catch (e) { redirect(`/team/accounts/${accountId}?e=` + encodeURIComponent(errorText(e)) + '#kaarten'); }
+  revalidatePath(`/team/accounts/${accountId}`);
+  redirect(`/team/accounts/${accountId}?m=applied#kaarten`);
+}
+
+export async function revertAction(fd: FormData) {
+  const p = await requireTeam();
+  const accountId = String(fd.get('account_id'));
+  try { await revertChange(String(fd.get('changelog_id')), p.id); }
+  catch (e) { redirect(`/team/accounts/${accountId}?e=` + encodeURIComponent(errorText(e)) + '#logboek'); }
+  revalidatePath(`/team/accounts/${accountId}`);
+  redirect(`/team/accounts/${accountId}?m=reverted#logboek`);
+}
+
+export async function saveAutomation(fd: FormData) {
+  await requireTeam();
+  const sb = supabaseServer();
+  const accountId = String(fd.get('account_id'));
+  await sb.from('accounts').update({ automation_enabled: fd.get('automation_enabled') === 'on' }).eq('id', accountId);
+  const autoKeys = Object.entries(ACTION_INFO).filter(([, v]) => v.tier === 'auto').map(([k]) => k);
+  await sb.from('account_automation').upsert(autoKeys.map((k) => ({ account_id: accountId, action_key: k, enabled: fd.get(`a_${k}`) === 'on' })));
+  revalidatePath(`/team/accounts/${accountId}`);
+  redirect(`/team/accounts/${accountId}?m=automation#automatisering`);
 }
