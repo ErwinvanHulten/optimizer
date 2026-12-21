@@ -1,0 +1,20 @@
+import { NextResponse } from 'next/server';
+import { supabaseAdmin } from '@/lib/supabase/admin';
+import { pulseSafe } from '@/lib/pulse';
+
+export const dynamic = 'force-dynamic';
+export const maxDuration = 300;
+
+export async function GET(req: Request) {
+  if (req.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  const { data: accs } = await supabaseAdmin().from('accounts').select('id,customer_id').eq('status', 'active');
+  const list = accs ?? [];
+  const started = Date.now();
+  let done = 0;
+  for (let i = 0; i < list.length; i += 5) {
+    if (Date.now() - started > 240000) break;
+    await Promise.all(list.slice(i, i + 5).map((a) => pulseSafe(a)));
+    done += Math.min(5, list.length - i);
+  }
+  return NextResponse.json({ done, total: list.length });
+}

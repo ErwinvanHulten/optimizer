@@ -3,6 +3,7 @@ import { supabaseAdmin } from './supabase/admin';
 import { ACTION_INFO, actionKeyFor, orderCards, type ActionKey } from './methodiek';
 import { executeSafely, revert, type Undo } from './mutations';
 import { errorText } from './gads';
+import { logEvent } from './events';
 
 export const MAX_AUTO_PER_NIGHT = 5;
 const BID_BUDGET: ActionKey[] = ['budget_shift', 'troas', 'tcpa', 'geo'];
@@ -60,6 +61,11 @@ export async function applyCard(cardId: string, source: 'auto' | 'app', userId: 
     measure_at: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
     baseline, source, action_type: key, undo: result.undo, details: { ...(result.details ?? {}), ids: [card.campaign_id, card.change?.from, card.change?.to].filter(Boolean) }
   });
+  const blocked = key === 'ngram' ? (card.change?.ngrams ?? []).filter((g: any) => (result.details?.added as string[] | undefined)?.includes(String(g.ngram).toLowerCase()) ?? true).reduce((t: number, g: any) => t + Number(g.cost || 0), 0) : 0;
+  await logEvent(acc.id, source === 'auto' ? 'auto' : 'doorgevoerd', result.description, {
+    detail: blocked ? `Deze combinaties kostten de afgelopen 30 dagen samen ${Math.round(blocked)} euro zonder conversie` : undefined,
+    amount: blocked || undefined, meta: { action: key, card: card.id }
+  });
   return result;
 }
 
@@ -71,6 +77,8 @@ export async function revertChange(changelogId: string, userId: string) {
   if (!acc) throw new Error('Account niet gevonden');
   await revert(acc.customer_id, row.undo as Undo);
   await sb.from('changelog').update({ reverted_at: new Date().toISOString(), reverted_by: userId, verdict: 'Teruggedraaid' }).eq('id', row.id);
+  const { data: full } = await sb.from('changelog').select('description').eq('id', row.id).single();
+  await logEvent(row.account_id, 'teruggedraaid', `Teruggedraaid: ${full?.description ?? 'wijziging'}`);
   if (row.card_id) await sb.from('action_cards').update({ status: 'rejected', reject_reason: 'Teruggedraaid', decided_by: userId, decided_at: new Date().toISOString() }).eq('id', row.card_id);
 }
 

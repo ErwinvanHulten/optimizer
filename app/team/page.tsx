@@ -4,6 +4,7 @@ import { supabaseServer } from '@/lib/supabase/server';
 import { eur, num, dateNl } from '@/lib/format';
 import { TeamHeader, scoreClass } from '../components';
 import { getStatus } from '@/lib/google-connection';
+import { LiveFeed, Counter, type FeedEvent } from '../live';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,13 +15,19 @@ export default async function TeamOverview() {
   const sb = supabaseServer();
   const monthStart = new Date(); monthStart.setDate(1); monthStart.setHours(0, 0, 0, 0);
 
-  const [{ data: accounts }, { data: cards }, { data: stats }, { data: applied }, { data: lastRun }] = await Promise.all([
+  const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
+  const [{ data: accounts }, { data: cards }, { data: stats }, { data: applied }, { data: lastRun }, { data: feed }, { data: todayEv }, { data: monthEv }] = await Promise.all([
     sb.from('accounts').select('*').order('naam'),
     sb.from('action_cards').select('id,account_id,prio,title,impact_value,created_at').eq('status', 'open'),
     sb.from('campaign_stats').select('account_id,cost30,conv30,value30'),
     sb.from('changelog').select('id').gte('applied_at', monthStart.toISOString()),
-    sb.from('runs').select('finished_at,accounts_done').order('started_at', { ascending: false }).limit(1)
+    sb.from('runs').select('finished_at,accounts_done').order('started_at', { ascending: false }).limit(1),
+    sb.from('events').select('*').neq('kind', 'check').order('created_at', { ascending: false }).limit(14),
+    sb.from('events').select('kind').gte('created_at', dayStart.toISOString()).limit(5000),
+    sb.from('events').select('amount').gte('created_at', monthStart.toISOString()).not('amount', 'is', null).limit(5000)
   ]);
+  const cnt = (kinds: string[]) => (todayEv ?? []).filter((e) => kinds.includes(e.kind)).length;
+  const blockedMonth = Math.round((monthEv ?? []).reduce((t, e) => t + Number(e.amount || 0), 0));
 
   const gstatus = await getStatus();
   const accs = accounts ?? [];
@@ -50,6 +57,11 @@ export default async function TeamOverview() {
   const recent = open.filter((c) => Date.now() - new Date(c.created_at).getTime() < 36 * 3600 * 1000 && (c.prio === 'kritiek' || c.prio === 'hoog')).slice(0, 6);
   const naamOf = (id: string) => accs.find((a) => a.id === id)?.naam ?? '';
   const run = lastRun?.[0];
+  const names = Object.fromEntries(accs.map((a) => [a.id, a.naam]));
+  const active = accs.filter((a) => a.status === 'active');
+  const watched = active.filter((a) => a.last_pulse_at);
+  const letOp = watched.filter((a) => a.pulse_status === 'let_op');
+  const lastPulse = watched.map((a) => a.last_pulse_at as string).sort().pop();
 
   return (
     <>
@@ -66,6 +78,23 @@ export default async function TeamOverview() {
             <Link href="/team/instellingen" style={{ fontWeight: 700 }}>Ga naar Instellingen</Link>
           </div>
         )}
+
+        <section className="card dark live-band" aria-label="Vandaag">
+          <div className="row" style={{ gap: 10 }}>
+            <span className="pulse" aria-hidden="true" style={{ width: 10, height: 10, borderRadius: '50%', background: '#4cc38a', animation: 'pulse 1.8s infinite' }} />
+            <strong>{active.length ? `${active.length} accounts worden bewaakt` : 'Nog geen accounts bewaakt'}</strong>
+            {lastPulse && <span style={{ color: '#c9cfdb', fontSize: 14 }}>
+              Uurcheck {new Date(lastPulse).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Amsterdam' })} · {watched.length - letOp.length} op koers{letOp.length ? ` · ` : ''}
+              {letOp.length > 0 && <span style={{ color: 'var(--orange)', fontWeight: 700 }}>{letOp.length} let op</span>}
+            </span>}
+          </div>
+          <div className="grid g4" style={{ marginTop: 16 }}>
+            <div><div className="stat-label">Checks vandaag</div><div className="stat"><Counter value={cnt(['analyse', 'check'])} liveKinds={['analyse', 'check']} /></div></div>
+            <div><div className="stat-label">Kansen gevonden vandaag</div><div className="stat"><Counter value={cnt(['gevonden'])} liveKinds={['gevonden']} /></div></div>
+            <div><div className="stat-label">Wijzigingen doorgevoerd vandaag</div><div className="stat"><Counter value={cnt(['auto', 'doorgevoerd'])} liveKinds={['auto', 'doorgevoerd']} /></div></div>
+            <div><div className="stat-label">Verspilling geblokkeerd deze maand</div><div className="stat" style={{ color: 'var(--orange)' }}><Counter value={blockedMonth} prefix="€ " liveKinds={['auto', 'doorgevoerd']} amount /></div><div className="small" style={{ color: '#c9cfdb' }}>30 dagen kosten van uitgesloten zoekcombinaties</div></div>
+          </div>
+        </section>
 
         <section className="grid g4" aria-label="Kerncijfers">
           <div className="card"><div className="stat-label">Accounts in de motor</div><div className="stat">{accs.length}</div><div className="small">{intern} intern · {accs.length - intern} extern</div></div>
@@ -124,7 +153,8 @@ export default async function TeamOverview() {
             )}
           </div>
 
-          <aside style={{ flex: '1 1 320px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <aside style={{ flex: '1 1 340px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <LiveFeed initial={(feed ?? []) as FeedEvent[]} names={names} hideChecks max={14} />
             <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <h2 style={{ fontSize: 18 }}>Nieuw gevonden</h2>
               {recent.length === 0 && <span className="small">Geen nieuwe kritieke of hoge acties in de laatste 36 uur.</span>}

@@ -9,6 +9,7 @@ import { getSettings } from './gads-settings';
 import { methodiekFor } from './methodiek';
 import { runAutomations } from './automation';
 import { warningsFor } from './warnings';
+import { logEvent } from './events';
 import { measureDue } from './measure';
 
 export const parseBrandTerms = (s: string | null | undefined) =>
@@ -117,6 +118,7 @@ export async function runAccount(accountId: string) {
     const recentDecided = new Set((existing ?? []).filter((c) => c.status !== 'open' && c.decided_at && now - new Date(c.decided_at).getTime() < 21 * 86400000).map((c) => c.fingerprint));
     const openByFp = new Map((existing ?? []).filter((c) => c.status === 'open').map((c) => [c.fingerprint, c.id]));
     const seen = new Set<string>();
+    const fresh: typeof drafts = [];
 
     for (const d of drafts) {
       if (recentDecided.has(d.fingerprint)) continue;
@@ -124,7 +126,7 @@ export async function runAccount(accountId: string) {
       const row = { ...d, account_id: acc.id, updated_at: new Date().toISOString() };
       const id = openByFp.get(d.fingerprint);
       if (id) await sb.from('action_cards').update(row).eq('id', id);
-      else await sb.from('action_cards').insert(row);
+      else { await sb.from('action_cards').insert(row); fresh.push(d); }
     }
     const stale = [...openByFp.entries()].filter(([fp]) => !seen.has(fp)).map(([, id]) => id);
     if (stale.length) await sb.from('action_cards').update({ status: 'expired', updated_at: new Date().toISOString() }).in('id', stale);
@@ -134,6 +136,16 @@ export async function runAccount(accountId: string) {
       score: scoreFrom(openNow ?? []), last_synced_at: new Date().toISOString(),
       last_error: settings.errors.length ? `Deel van de checks overgeslagen: ${settings.errors.join(' | ')}`.slice(0, 500) : null
     }).eq('id', acc.id);
+
+    // Live feed: analyse en nieuwe kansen
+    const checks = 24; // 7 prestatie detectoren + 17 instellingschecks
+    await logEvent(acc.id, 'analyse', `Analyse uitgevoerd: ${campaigns.length} campagnes, ${searchTerms.length} zoektermen, ${checks} checks`, {
+      detail: settings.errors.length ? `${settings.errors.length} check(s) overgeslagen` : undefined, meta: { checks, campaigns: campaigns.length, terms: searchTerms.length }
+    });
+    for (const d of fresh.slice(0, 5)) {
+      await logEvent(acc.id, 'gevonden', d.title, { detail: d.impact_label ?? undefined, meta: { detector: d.detector, prio: d.prio } });
+    }
+    if (fresh.length > 5) await logEvent(acc.id, 'gevonden', `En nog ${fresh.length - 5} andere kansen gevonden`);
 
     // Automatische acties en meting: fouten hier mogen de run niet breken
     let auto = { applied: 0 } as { applied: number; errors?: string[] };

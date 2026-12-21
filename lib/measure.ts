@@ -1,3 +1,4 @@
+import { logEvent } from './events';
 // Meting na 14 dagen: vergelijkt de 14 dagen na een doorgevoerde wijziging met de 14 dagen ervoor.
 import { supabaseAdmin } from './supabase/admin';
 import { getPeriodTotals } from './gads';
@@ -38,6 +39,8 @@ export async function measureDue(accountId: string) {
       }
     }
     await sb.from('changelog').update({ result: { before, after, campaign_id: campaignId, note: 'Vergelijking 14 dagen voor en na, zonder correctie voor seizoen' }, verdict }).eq('id', r.id);
+    const { data: cl } = await sb.from('changelog').select('description').eq('id', r.id).single();
+    await logEvent(accountId, 'meting', `Gemeten na 14 dagen: ${verdict}`, { detail: cl?.description ?? undefined });
     measured++;
   }
   return { measured };

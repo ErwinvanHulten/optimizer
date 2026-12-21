@@ -7,6 +7,7 @@ import { TeamHeader, scoreClass } from '../../../components';
 import { saveGoals, analyseNow, checkLink, decideCard, toggleChecklist, applyCardAction, revertAction, saveAutomation } from '../../actions';
 import { methodiekFor, actionKeyFor, ACTION_INFO, orderCards } from '@/lib/methodiek';
 import { CHECKLIST, currentPeriod } from '@/lib/checklist';
+import { LiveFeed, PulseStatus, Counter, type FeedEvent } from '../../../live';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -31,13 +32,20 @@ export default async function AccountPage({ params, searchParams }: { params: { 
   if (!a) notFound();
 
   const period = currentPeriod();
-  const [{ data: cards }, { data: camps }, { data: log }, { data: checks }, { data: prefs }] = await Promise.all([
+  const monthStart = new Date(); monthStart.setDate(1); monthStart.setHours(0, 0, 0, 0);
+  const [{ data: cards }, { data: camps }, { data: log }, { data: checks }, { data: prefs }, { data: feed }, { data: monthEv }] = await Promise.all([
     sb.from('action_cards').select('*').eq('account_id', a.id).eq('status', 'open'),
     sb.from('campaign_stats').select('*').eq('account_id', a.id).order('cost30', { ascending: false }),
     sb.from('changelog').select('*').eq('account_id', a.id).order('applied_at', { ascending: false }).limit(20),
     sb.from('checklist_checks').select('item_key,checked_at').eq('account_id', a.id).eq('period', period),
-    sb.from('account_automation').select('action_key,enabled').eq('account_id', a.id)
+    sb.from('account_automation').select('action_key,enabled').eq('account_id', a.id),
+    sb.from('events').select('*').eq('account_id', a.id).order('created_at', { ascending: false }).limit(12),
+    sb.from('events').select('kind,amount').eq('account_id', a.id).gte('created_at', monthStart.toISOString()).limit(5000)
   ]);
+  const mEv = monthEv ?? [];
+  const mChecks = mEv.filter((e) => e.kind === 'analyse' || e.kind === 'check').length;
+  const mChanges = mEv.filter((e) => e.kind === 'auto' || e.kind === 'doorgevoerd').length;
+  const mBlocked = Math.round(mEv.reduce((t, e) => t + Number(e.amount || 0), 0));
   const open = orderCards(cards ?? []);
   const disabledAuto = new Set((prefs ?? []).filter((p) => !p.enabled).map((p) => p.action_key));
   const autoKeys = Object.entries(ACTION_INFO).filter(([, v]) => v.tier === 'auto');
@@ -101,6 +109,20 @@ export default async function AccountPage({ params, searchParams }: { params: { 
               <div />
             </>
           )}
+        </section>
+
+        <PulseStatus status={a.pulse_status} text={a.pulse_text} lastPulse={a.last_pulse_at} lastSync={a.last_synced_at} />
+
+        <section className="row" style={{ alignItems: 'stretch', gap: 16 }}>
+          <div className="card dark" style={{ flex: '1 1 300px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="stat-label">Deze maand voor {a.naam}</div>
+            <div><div className="stat"><Counter value={mChecks} accountId={a.id} liveKinds={['analyse', 'check']} /></div><div className="small" style={{ color: '#c9cfdb' }}>checks uitgevoerd</div></div>
+            <div><div className="stat"><Counter value={mChanges} accountId={a.id} liveKinds={['auto', 'doorgevoerd']} /></div><div className="small" style={{ color: '#c9cfdb' }}>wijzigingen doorgevoerd</div></div>
+            <div><div className="stat" style={{ color: 'var(--orange)' }}><Counter value={mBlocked} prefix="€ " accountId={a.id} liveKinds={['auto', 'doorgevoerd']} amount /></div><div className="small" style={{ color: '#c9cfdb' }}>verspilling geblokkeerd</div></div>
+          </div>
+          <div style={{ flex: '999 1 520px', minWidth: 0 }}>
+            <LiveFeed initial={(feed ?? []) as FeedEvent[]} accountId={a.id} max={12} />
+          </div>
         </section>
 
         <section id="kaarten" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>

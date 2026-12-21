@@ -49,3 +49,25 @@ h1,h2,h3{margin:0;letter-spacing:-.01em}
 .row{display:flex;flex-wrap:wrap;gap:16px;align-items:center}
 .between{justify-content:space-between}
 button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--orange);outline-offset:2px}
+/* Live */
+.live-tag{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.live-tag .dot{width:8px;height:8px;border-radius:50%;background:#c9cfdb}
+.live-tag.on{color:var(--green)}
+.live-tag.on .dot{background:var(--green);animation:pulse 1.8s infinite}
+.feed-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.feed-list li{display:flex;gap:12px;padding:12px 0;border-bottom:1px solid var(--line);align-items:flex-start}
+.feed-list li:last-child{border-bottom:0}
+.feed-list li.in{animation:feedin .6s ease-out;background:linear-gradient(90deg,var(--cream),transparent 70%);border-radius:8px;padding-left:8px}
+.feed-dot{width:10px;height:10px;border-radius:50%;margin-top:5px;flex:none}
+.feed-title{font-size:14px;font-weight:700;line-height:1.4}
+.feed-meta{font-size:12px;color:var(--muted);margin-top:3px}
+.count{display:inline-block;transition:transform .3s,color .3s}
+.count.bump{transform:scale(1.12);color:var(--orange)}
+.pulse-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;background:var(--greenbg);color:#1f5f3d;border-radius:10px;padding:10px 14px;font-size:14px}
+.pulse-bar.warn{background:#fdecea;color:var(--red)}
+.pulse-bar .pulse{width:10px;height:10px;border-radius:50%;background:var(--green);animation:pulse 1.8s infinite}
+.pulse-bar.warn .pulse{background:var(--red)}
+.pulse-text{color:var(--navy)}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(31,122,77,.45)}70%{box-shadow:0 0 0 9px rgba(31,122,77,0)}100%{box-shadow:0 0 0 0 rgba(31,122,77,0)}}
+@keyframes feedin{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.feed-list li.in,.live-tag.on .dot,.pulse-bar .pulse{animation:none}.count{transition:none}}
