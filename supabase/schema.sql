@@ -199,3 +199,16 @@ create policy p_changelog_write on public.changelog for insert with check (publi
 
 drop policy if exists p_runs on public.runs;
 create policy p_runs on public.runs for select using (public.is_team());
+
+-- Fase 1.1: Google Ads koppeling via de app ------------------------------------
+create table if not exists public.google_connection (
+  id int primary key default 1 check (id = 1),
+  refresh_token_enc text not null,
+  email text,
+  connected_by uuid references auth.users(id),
+  connected_at timestamptz not null default now(),
+  last_error text,
+  last_error_at timestamptz
+);
+alter table public.google_connection enable row level security;
+-- Geen policies: alleen de server (service role) kan deze tabel lezen en schrijven.

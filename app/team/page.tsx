@@ -3,6 +3,7 @@ import { requireTeam } from '@/lib/auth';
 import { supabaseServer } from '@/lib/supabase/server';
 import { eur, num, dateNl } from '@/lib/format';
 import { TeamHeader, scoreClass } from '../components';
+import { getStatus } from '@/lib/google-connection';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,6 +22,7 @@ export default async function TeamOverview() {
     sb.from('runs').select('finished_at,accounts_done').order('started_at', { ascending: false }).limit(1)
   ]);
 
+  const gstatus = await getStatus();
   const accs = accounts ?? [];
   const open = cards ?? [];
   const byAcc = new Map<string, typeof open>();
@@ -57,6 +59,13 @@ export default async function TeamOverview() {
           <p className="eyebrow">{run?.finished_at ? `Laatste run ${dateNl(run.finished_at)} · ${run.accounts_done} accounts` : 'Nog geen nachtrun gedraaid'}</p>
           <h1 className="h1">Goedemorgen{me.naam ? ` ${me.naam}` : ''}, er liggen {open.length} acties klaar</h1>
         </div>
+
+        {!gstatus.connected && (
+          <div className="alert err">
+            {gstatus.last_error ? 'De Google Ads koppeling werkt niet meer.' : 'Google Ads is nog niet gekoppeld.'}{' '}
+            <Link href="/team/instellingen" style={{ fontWeight: 700 }}>Ga naar Instellingen</Link>
+          </div>
+        )}
 
         <section className="grid g4" aria-label="Kerncijfers">
           <div className="card"><div className="stat-label">Accounts in de motor</div><div className="stat">{accs.length}</div><div className="small">{intern} intern · {accs.length - intern} extern</div></div>

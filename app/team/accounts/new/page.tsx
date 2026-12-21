@@ -39,7 +39,7 @@ export default async function NewAccount({ searchParams }: { searchParams: { e?:
             <datalist id="mcc">
               {mcc.map((a) => <option key={a.id} value={fmtCid(a.id)}>{a.naam}</option>)}
             </datalist>
-            <span className="small">{mccError ? `MCC lijst kon niet laden: ${mccError}` : `${mcc.length} actieve MCC accounts nog niet toegevoegd. Begin te typen om te zoeken.`}</span>
+            <span className="small">{mccError ? <>MCC lijst kon niet laden: {mccError} <a href="/team/instellingen" style={{ fontWeight: 700 }}>Naar Instellingen</a></> : `${mcc.length} actieve MCC accounts nog niet toegevoegd. Begin te typen om te zoeken.`}</span>
           </div>
           <div className="field">
             <label htmlFor="naam">Naam (optioneel, anders de naam uit Google Ads)</label>

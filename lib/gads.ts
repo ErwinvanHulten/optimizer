@@ -1,4 +1,5 @@
 import { GoogleAdsApi, enums } from 'google-ads-api';
+import { getRefreshToken, recordAuthError } from './google-connection';
 
 const api = () => new GoogleAdsApi({
   client_id: process.env.GOOGLE_ADS_CLIENT_ID!,
@@ -8,11 +9,11 @@ const api = () => new GoogleAdsApi({
 
 const mcc = () => (process.env.GOOGLE_ADS_MCC_ID || '').replace(/\D/g, '');
 
-export function customer(cid: string) {
+export async function customer(cid: string) {
   return api().Customer({
     customer_id: cid,
     login_customer_id: mcc(),
-    refresh_token: process.env.GOOGLE_ADS_REFRESH_TOKEN!
+    refresh_token: await getRefreshToken()
   });
 }
 
@@ -37,7 +38,7 @@ const micros = (v: unknown) => (Number(v) || 0) / 1e6;
 // MCC: accounts onder het MCC en uitnodigingen voor externe accounts
 // ---------------------------------------------------------------------------
 export async function listMccAccounts() {
-  const rows = await manager().query(`
+  const rows = await (await manager()).query(`
     SELECT customer_client.id, customer_client.descriptive_name, customer_client.manager, customer_client.status
     FROM customer_client
     WHERE customer_client.level = 1 AND customer_client.status = 'ENABLED' AND customer_client.manager = FALSE`);
@@ -48,7 +49,7 @@ export async function listMccAccounts() {
 }
 
 export async function sendLinkInvite(cid: string): Promise<string> {
-  const res = await manager().customerClientLinks.create({
+  const res = await (await manager()).customerClientLinks.create({
     client_customer: `customers/${cid}`,
     status: enums.ManagerLinkStatus.PENDING
   });
@@ -56,7 +57,7 @@ export async function sendLinkInvite(cid: string): Promise<string> {
 }
 
 export async function getLinkStatus(cid: string): Promise<string | null> {
-  const rows = await manager().query(`
+  const rows = await (await manager()).query(`
     SELECT customer_client_link.client_customer, customer_client_link.status
     FROM customer_client_link
     WHERE customer_client_link.client_customer = 'customers/${cid}'`);
@@ -65,7 +66,7 @@ export async function getLinkStatus(cid: string): Promise<string | null> {
 }
 
 export async function getAccountInfo(cid: string) {
-  const rows = await customer(cid).query(`SELECT customer.descriptive_name, customer.currency_code FROM customer LIMIT 1`);
+  const rows = await (await customer(cid)).query(`SELECT customer.descriptive_name, customer.currency_code FROM customer LIMIT 1`);
   return { naam: String(rows[0]?.customer?.descriptive_name ?? ''), currency: String(rows[0]?.customer?.currency_code ?? 'EUR') };
 }
 
@@ -87,7 +88,7 @@ const CAMPAIGN_BASE = `
   metrics.cost_micros, metrics.conversions, metrics.conversions_value, metrics.clicks, metrics.impressions`;
 
 export async function getCampaigns(cid: string): Promise<CampaignRow[]> {
-  const c = customer(cid);
+  const c = await customer(cid);
   const where = `WHERE segments.date DURING LAST_30_DAYS AND campaign.status != 'REMOVED'`;
   let rows;
   let withIs = true;
@@ -125,7 +126,7 @@ export async function getCampaigns(cid: string): Promise<CampaignRow[]> {
 export type DailyRow = { campaign_id: string; date: string; cost: number; conv: number; value: number; impr: number };
 
 export async function getDaily(cid: string): Promise<DailyRow[]> {
-  const rows = await customer(cid).query(`
+  const rows = await (await customer(cid)).query(`
     SELECT campaign.id, segments.date, metrics.cost_micros, metrics.conversions, metrics.conversions_value, metrics.impressions
     FROM campaign
     WHERE segments.date DURING LAST_30_DAYS AND campaign.status != 'REMOVED'`);
@@ -140,14 +141,14 @@ export async function getDaily(cid: string): Promise<DailyRow[]> {
 }
 
 export async function getMonthToDateCost(cid: string): Promise<number> {
-  const rows = await customer(cid).query(`SELECT metrics.cost_micros FROM customer WHERE segments.date DURING THIS_MONTH`);
+  const rows = await (await customer(cid)).query(`SELECT metrics.cost_micros FROM customer WHERE segments.date DURING THIS_MONTH`);
   return rows.reduce((s, r) => s + micros(r.metrics?.cost_micros), 0);
 }
 
 export type SearchTermRow = { campaign_id: string; campaign_name: string; term: string; cost: number; clicks: number; conv: number; value: number };
 
 export async function getSearchTerms(cid: string): Promise<SearchTermRow[]> {
-  const rows = await customer(cid).query(`
+  const rows = await (await customer(cid)).query(`
     SELECT campaign.id, campaign.name, search_term_view.search_term,
       metrics.cost_micros, metrics.clicks, metrics.conversions, metrics.conversions_value
     FROM search_term_view
@@ -168,7 +169,7 @@ export async function getSearchTerms(cid: string): Promise<SearchTermRow[]> {
 
 // Bestaande uitsluitingen (lijsten + campagne niveau) en actieve zoekwoorden, voor de dubbelcheck
 export async function getNegativesAndKeywords(cid: string) {
-  const c = customer(cid);
+  const c = await customer(cid);
   const negatives = new Set<string>();
   const keywords = new Set<string>();
   const add = (set: Set<string>, t: unknown) => { const s = String(t ?? '').toLowerCase().trim(); if (s) set.add(s); };
@@ -197,7 +198,7 @@ export async function getNegativesAndKeywords(cid: string) {
 export type ConversionActionRow = { resource: string; name: string; category: string; primary_for_goal: boolean };
 
 export async function getConversionActions(cid: string): Promise<ConversionActionRow[]> {
-  const rows = await customer(cid).query(`
+  const rows = await (await customer(cid)).query(`
     SELECT conversion_action.resource_name, conversion_action.name, conversion_action.category, conversion_action.primary_for_goal
     FROM conversion_action
     WHERE conversion_action.status = 'ENABLED'`);
@@ -211,5 +212,7 @@ export async function getConversionActions(cid: string): Promise<ConversionActio
 
 export function errorText(e: unknown): string {
   const anyE = e as { errors?: { message?: string }[]; message?: string };
-  return anyE?.errors?.[0]?.message || anyE?.message || String(e);
+  const msg = anyE?.errors?.[0]?.message || anyE?.message || String(e);
+  recordAuthError(msg).catch(() => {});
+  return msg;
 }
