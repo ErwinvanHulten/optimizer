@@ -13,7 +13,7 @@ export async function GET(req: Request) {
   let done = 0;
   for (let i = 0; i < list.length; i += 5) {
     if (Date.now() - started > 240000) break;
-    await Promise.all(list.slice(i, i + 5).map((a) => pulseSafe(a)));
+    await Promise.all(list.slice(i, i + 5).map((a, j) => new Promise((r) => setTimeout(r, j * 400)).then(() => pulseSafe(a))));
     done += Math.min(5, list.length - i);
   }
   return NextResponse.json({ done, total: list.length });

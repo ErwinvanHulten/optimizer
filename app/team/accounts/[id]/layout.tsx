@@ -59,7 +59,7 @@ export default async function AccountLayout({ children, params }: { children: Re
         {a.last_error && !partial && <div className="alert err">Laatste analyse gaf een fout: {a.last_error}</div>}
         {a.last_error && partial && <details className="alert info"><summary style={{ cursor: 'pointer' }}>Een paar checks konden niet draaien voor dit account</summary><p style={{ margin: '8px 0 0', fontSize: 13 }}>{a.last_error}</p></details>}
 
-        <PulseStatus status={a.pulse_status} text={a.pulse_text} lastPulse={a.last_pulse_at} lastSync={a.last_synced_at} />
+        <PulseStatus status={a.pulse_status} text={a.pulse_text} lastPulse={a.last_pulse_at} lastSync={a.last_synced_at} accountId={a.id} />
 
         <Tabs id={a.id} counts={{
           basis: a.last_synced_at ? (basisOpen || '✓') : null,

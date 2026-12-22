@@ -24,7 +24,10 @@ export async function saveRefreshToken(token: string, email: string | null, user
   });
 }
 
+export function clearTokenCache() { cached = null; }
+
 export async function recordAuthError(msg: string) {
+  if (/invalid_request/i.test(msg)) { cached = null; return; }
   if (!/invalid_grant|unauthorized_client|invalid_client|refresh token|not connected|nog niet gekoppeld/i.test(msg)) return;
   cached = null;
   await supabaseAdmin().from('google_connection').update({ last_error: msg.slice(0, 300), last_error_at: new Date().toISOString() }).eq('id', 1);

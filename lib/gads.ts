@@ -211,8 +211,13 @@ export async function getConversionActions(cid: string): Promise<ConversionActio
 }
 
 export function errorText(e: unknown): string {
-  const anyE = e as { errors?: { message?: string }[]; message?: string };
-  const msg = anyE?.errors?.[0]?.message || anyE?.message || String(e);
+  const anyE = e as { errors?: { message?: string }[]; message?: string; response?: { status?: number; data?: { error?: string; error_description?: string } }; code?: string | number };
+  let msg = anyE?.errors?.[0]?.message || anyE?.message || String(e);
+  // OAuth fouten (inlogstap bij Google) geven de echte reden in error_description
+  const d = anyE?.response?.data;
+  if (d?.error_description && !msg.includes(d.error_description)) msg = `${d.error || msg}: ${d.error_description}`;
+  else if (d?.error && msg.length < 30 && !msg.includes(d.error)) msg = `${msg} (${d.error})`;
+  if (anyE?.response?.status && msg.length < 60) msg = `${msg} [HTTP ${anyE.response.status}]`;
   recordAuthError(msg).catch(() => {});
   return msg;
 }

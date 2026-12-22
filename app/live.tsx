@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { supabaseBrowser } from '@/lib/supabase/browser';
+import { useTransition } from 'react';
+import { pulseNowInline } from './team/actions';
 
 export type FeedEvent = { id: number; account_id: string; kind: string; title: string; detail: string | null; amount: number | null; created_at: string; meta?: any };
 
@@ -118,8 +120,10 @@ export function Counter({ value, prefix = '', liveKinds, accountId, amount = fal
   return <span className={`count ${bump ? 'bump' : ''}`}>{prefix}{shown.toLocaleString('nl-NL')}</span>;
 }
 
-export function PulseStatus({ status, text, lastPulse, lastSync }: { status: string | null; text: string | null; lastPulse: string | null; lastSync: string | null }) {
+export function PulseStatus({ status, text, lastPulse, lastSync, accountId }: { status: string | null; text: string | null; lastPulse: string | null; lastSync: string | null; accountId?: string }) {
   const [now, setNow] = useState(Date.now());
+  const [pending, start] = useTransition();
+  const [err, setErr] = useState<string | null>(null);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t); }, []);
   const d = new Date(now);
   const h = d.getHours();
@@ -134,6 +138,12 @@ export function PulseStatus({ status, text, lastPulse, lastSync }: { status: str
       <span className="small" style={{ marginLeft: 'auto' }}>
         {last ? `laatste check ${ago(last, now)}` : 'nog niet gecheckt'} · volgende check {next} · nachtanalyse tussen 02:00 en 06:00
       </span>
+      {accountId && (
+        <button className="linkbtn" disabled={pending} onClick={() => { setErr(null); start(async () => { const r = await pulseNowInline(accountId); if (!r.ok) setErr(r.message); }); }}>
+          {pending ? 'Bezig met checken…' : 'Nu checken'}
+        </button>
+      )}
+      {err && <span className="small" style={{ flexBasis: '100%' }}>{err}</span>}
     </div>
   );
 }

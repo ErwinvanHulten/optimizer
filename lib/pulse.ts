@@ -3,6 +3,7 @@ import { customer, errorText } from './gads';
 import { supabaseAdmin } from './supabase/admin';
 import { logEvent, recentlyLogged } from './events';
 import { eur } from './format';
+import { clearTokenCache } from './google-connection';
 
 function hourIn(tz: string) {
   try { return Number(new Intl.DateTimeFormat('nl-NL', { hour: 'numeric', hour12: false, timeZone: tz }).format(new Date())) % 24; }
@@ -73,10 +74,21 @@ export async function pulseAccount(acc: { id: string; customer_id: string }) {
   return { ok: !notes.length };
 }
 
-export async function pulseSafe(acc: { id: string; customer_id: string }) {
+const isAuth = (m: string) => /invalid_request|invalid_grant|unauthenticated|refresh|token|oauth/i.test(m);
+
+export async function pulseSafe(acc: { id: string; customer_id: string }): Promise<{ ok: boolean; message?: string }> {
   try { return await pulseAccount(acc); }
-  catch (e) {
-    await supabaseAdmin().from('accounts').update({ last_pulse_at: new Date().toISOString(), pulse_status: 'let_op', pulse_text: `Check mislukt: ${errorText(e)}`.slice(0, 200) }).eq('id', acc.id);
-    return { ok: false };
+  catch (first) {
+    // Inlogfout: token opnieuw ophalen en één keer opnieuw proberen
+    if (isAuth(errorText(first))) {
+      clearTokenCache();
+      await new Promise((r) => setTimeout(r, 1500));
+      try { return await pulseAccount(acc); } catch (e) { first = e; }
+    }
+    const e = first;
+    const msg = errorText(e);
+    console.error('uurcheck', acc.customer_id, msg, (e as any)?.response?.data ?? '');
+    await supabaseAdmin().from('accounts').update({ last_pulse_at: new Date().toISOString(), pulse_status: 'let_op', pulse_text: `Check mislukt: ${msg}`.slice(0, 300) }).eq('id', acc.id);
+    return { ok: false, message: msg };
   }
 }

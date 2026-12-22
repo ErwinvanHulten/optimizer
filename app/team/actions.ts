@@ -8,6 +8,7 @@ import { cleanCid } from '@/lib/format';
 import { sendLinkInvite, getAccountInfo, errorText } from '@/lib/gads';
 import { runAccount, refreshLinkStatus } from '@/lib/pipeline';
 import { applyCard, applyChange, revertChange } from '@/lib/automation';
+import { pulseSafe } from '@/lib/pulse';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { actionKeyFor, ACTION_INFO } from '@/lib/methodiek';
 
@@ -332,4 +333,14 @@ export async function removeLibraryWord(fd: FormData) {
   await supabaseServer().from('negative_library').update({ active: false }).eq('word', String(fd.get('word')));
   revalidatePath('/team/instellingen');
   redirect('/team/instellingen#bibliotheek');
+}
+
+// Uurcheck nu draaien voor één account
+export async function pulseNowInline(accountId: string): Promise<InlineResult> {
+  await requireTeam();
+  const { data: acc } = await supabaseAdmin().from('accounts').select('id,customer_id').eq('id', accountId).single();
+  if (!acc) return { ok: false, message: 'Account niet gevonden' };
+  const r = await pulseSafe(acc);
+  refresh(accountId);
+  return r.ok ? { ok: true, message: 'Check gedaan' } : { ok: false, message: r.message ?? 'Check gaf een afwijking, zie de statusbalk' };
 }
