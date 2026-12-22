@@ -22,7 +22,7 @@ export type SettingsData = {
   rotateForever: Map<string, string> | null;
   assets: { perCampaign: Map<string, { sitelinks: number; callouts: number }>; account: { sitelinks: number; callouts: number } } | null;
   autoApplied: number | null;
-  merchant: { notEligible: { title: string; issue: string }[] } | null;
+  merchant: { total: number; notEligible: { id: string; title: string; issue: string; issues: string[] }[] } | null;
   errors: string[];
 };
 
@@ -95,7 +95,7 @@ export async function getSettings(cid: string, brandTerms: string[]): Promise<Se
 
   const pmaxBrandExcluded = pmaxIds.length ? await safe('merkuitsluiting PMax', errors, async () => {
     const rows = await c.query(`
-      SELECT campaign.id, campaign_criterion.negative
+      SELECT campaign.id, campaign.status, campaign.advertising_channel_type, campaign_criterion.negative
       FROM campaign_criterion
       WHERE campaign_criterion.type = 'BRAND_LIST' AND campaign.advertising_channel_type = 'PERFORMANCE_MAX' AND campaign.status = 'ENABLED'`);
     return new Set(rows.filter((r) => r.campaign_criterion?.negative).map((r) => String(r.campaign?.id)));
@@ -122,7 +122,7 @@ export async function getSettings(cid: string, brandTerms: string[]): Promise<Se
 
   const rotateForever = await safe('advertentierotatie', errors, async () => {
     const rows = await c.query(`
-      SELECT campaign.id, campaign.name, ad_group.ad_rotation_mode
+      SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, ad_group.status, ad_group.ad_rotation_mode
       FROM ad_group
       WHERE campaign.advertising_channel_type = 'SEARCH' AND campaign.status = 'ENABLED' AND ad_group.status = 'ENABLED'`);
     const m = new Map<string, string>();
@@ -132,7 +132,7 @@ export async function getSettings(cid: string, brandTerms: string[]): Promise<Se
 
   const assets = await safe('extensies', errors, async () => {
     const camp = await c.query(`
-      SELECT campaign.id, campaign_asset.field_type
+      SELECT campaign.id, campaign.status, campaign_asset.field_type
       FROM campaign_asset
       WHERE campaign_asset.status = 'ENABLED' AND campaign_asset.field_type IN ('SITELINK', 'CALLOUT') AND campaign.status = 'ENABLED'`);
     const acc = await c.query(`
@@ -164,16 +164,22 @@ export async function getSettings(cid: string, brandTerms: string[]): Promise<Se
 
   const hasShopping = (campaigns ?? []).some((x) => x.channel === 'SHOPPING' || x.channel === 'PERFORMANCE_MAX');
   const merchant = hasShopping ? await safe('Merchant Center', errors, async () => {
+    const all = await c.query(`SELECT shopping_product.status FROM shopping_product LIMIT 20000`);
     const rows = await c.query(`
-      SELECT shopping_product.item_id, shopping_product.title, shopping_product.issues
+      SELECT shopping_product.item_id, shopping_product.title, shopping_product.status, shopping_product.issues
       FROM shopping_product
       WHERE shopping_product.status = 'NOT_ELIGIBLE'
-      LIMIT 500`);
+      LIMIT 5000`);
     return {
+      total: all.length,
       notEligible: rows.map((r) => {
         const sp = r.shopping_product as Record<string, any>;
-        const iss = (sp?.issues ?? [])[0] ?? {};
-        return { title: String(sp?.title || sp?.item_id || ''), issue: String(iss.description || iss.detail || iss.error_code || iss.type || 'onbekend') };
+        const issues = (sp?.issues ?? []) as Record<string, any>[];
+        return {
+          id: String(sp?.item_id ?? ''), title: String(sp?.title || sp?.item_id || ''),
+          issues: issues.map((iss) => String(iss.description || iss.detail || iss.error_code || iss.type || 'onbekend')),
+          issue: String((issues[0] ?? {}).description || (issues[0] ?? {}).error_code || 'onbekend')
+        };
       })
     };
   }) : null;

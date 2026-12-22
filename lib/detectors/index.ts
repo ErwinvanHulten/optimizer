@@ -357,7 +357,8 @@ function pacing({ account, mtdCost, today }: DetectorInput): CardDraft[] {
   }];
 }
 
-export const DETECTORS = [trackingDrop, noImpressions, budgetReallocation, ngramWaste, targetGaps, primaryConversions, pacing];
+// primaryConversions is vervangen door de uitgebreide conversiechecks in detectors/conversions.ts
+export const DETECTORS = [trackingDrop, noImpressions, budgetReallocation, ngramWaste, targetGaps, pacing];
 
 export function runDetectors(input: DetectorInput): CardDraft[] {
   const out: CardDraft[] = [];

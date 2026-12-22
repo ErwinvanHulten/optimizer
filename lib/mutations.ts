@@ -145,6 +145,22 @@ export async function execute(key: ActionKey, cid: string, card: Card, dry: bool
       return { description: `Merk uitsluitingen (${brandTerms.join(', ')}) gekoppeld aan ${r.links.length || r.attached.length} niet merk campagnes`, undo: { kind: 'remove', sharedCriteria: r.criteria, campaignSharedSets: r.links } };
     }
 
+    case 'irrelevant': {
+      const words: string[] = (card.change?.words ?? []).map((w: string) => w.toLowerCase().trim()).filter(Boolean);
+      if (!words.length) throw new Error('Geen woorden gekozen');
+      const camps = await enabledCampaigns(c, ['SEARCH', 'SHOPPING', 'PERFORMANCE_MAX']);
+      const ids = camps.map((x: any) => x.id);
+      const single = words.filter((w) => !w.includes(' ')), multi = words.filter((w) => w.includes(' '));
+      const r1 = single.length ? await negativeList(c, cid, dry, 'Irrelevant', single, 'BROAD', ids) : null;
+      const r2 = multi.length ? await negativeList(c, cid, dry, 'Irrelevant', multi, 'PHRASE', ids) : null;
+      const added = [...(r1?.added ?? []), ...(r2?.added ?? [])];
+      const links = [...(r1?.links ?? []), ...(r2?.links ?? [])];
+      return {
+        description: `${added.length} irrelevante woorden toegevoegd aan de lijst "Irrelevant"${links.length ? `, lijst gekoppeld aan ${links.length} campagnes` : ''}`,
+        undo: { kind: 'remove', sharedCriteria: [...(r1?.criteria ?? []), ...(r2?.criteria ?? [])], campaignSharedSets: links }, details: { added }
+      };
+    }
+
     case 'budget_shift': {
       const { from, to, amount } = card.change ?? {};
       const rows = await c.query(`

@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useFormStatus } from 'react-dom';
 import {
   applyInline, decideInline, skipInline, revertInline, setAutomationInline,
-  excludeNgramsInline, basisApplyInline, basisFinishInline, type InlineResult
+  excludeNgramsInline, basisApplyInline, basisFinishInline, approveStarterInline, signalInline, type InlineResult
 } from '../../actions';
 
 const eur = (n: number) => '€ ' + Math.round(n).toLocaleString('nl-NL');
@@ -301,5 +301,112 @@ export function ManualDone({ cardId, accountId }: { cardId: string; accountId: s
       <button className="btn ghost sm" disabled={pending} onClick={() => start(async () => setRes(await decideInline(cardId, accountId, 'applied')))}>{pending ? 'Opslaan…' : 'Gedaan'}</button>
       {res && !res.ok && <span className="small s-red">{res.message}</span>}
     </>
+  );
+}
+
+/* Startlijst irrelevante woorden: de gebruiker keurt goed */
+type Ev = { word: string; category: string; cost: number; clicks: number; conv: number; convTerms: string[]; keyword: boolean; examples: { term: string; cost: number; clicks: number }[] };
+
+export function StarterReview({ accountId, evidence, done }: { accountId: string; evidence: Ev[]; done: boolean }) {
+  const conflict = (e: Ev) => e.conv > 0 || e.keyword;
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [reviewed, setReviewed] = useState(false);
+  const [pending, start] = useTransition();
+  const [res, setRes] = useState<InlineResult | null>(null);
+  const groups = new Map<string, Ev[]>();
+  evidence.forEach((e) => groups.set(e.category, [...(groups.get(e.category) ?? []), e]));
+  const toggle = (w: string) => { const n = new Set(sel); n.has(w) ? n.delete(w) : n.add(w); setSel(n); };
+  const selectSafe = (cat: string) => { const n = new Set(sel); (groups.get(cat) ?? []).filter((e) => !conflict(e)).forEach((e) => n.add(e.word)); setSel(n); };
+  const seenCost = evidence.filter((e) => sel.has(e.word)).reduce((t, e) => t + e.cost, 0);
+
+  if (res?.ok || (done && !evidence.length)) return (
+    <div className="card done-card">
+      <div className="big-check" aria-hidden="true">✓</div>
+      <strong>Startlijst verwerkt</strong>
+      <span className="small">{res?.message ?? 'Alle woorden zijn beoordeeld.'}</span>
+    </div>
+  );
+  if (!evidence.length) return null;
+
+  return (
+    <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div>
+        <h2 style={{ fontSize: 20 }}>Startlijst irrelevante woorden</h2>
+        <p className="small" style={{ margin: '4px 0 0', maxWidth: 760 }}>
+          Woorden die bij de meeste bedrijven nooit converteren. Maar niet bij elk bedrijf: wie vacatures, verhuur of tweedehands aanbiedt, moet die woorden juist houden.
+          Daarom staat niets vooraf aangevinkt. Loop per groep na wat bij dit bedrijf past. Woorden die al converteren of in een zoekwoord staan, zijn rood gemarkeerd.
+        </p>
+      </div>
+      {[...groups.entries()].map(([cat, list]) => (
+        <div key={cat} className="st-group">
+          <header>
+            <span>{cat}</span>
+            <button className="linkbtn" onClick={() => selectSafe(cat)}>Veilige woorden in deze groep aanvinken</button>
+          </header>
+          {list.map((e) => (
+            <label key={e.word} className={`st-word ${conflict(e) ? 'conflict' : ''}`}>
+              <input type="checkbox" checked={sel.has(e.word)} onChange={() => toggle(e.word)} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <strong>{e.word}</strong>
+                <div className="small">
+                  {e.conv > 0 ? <span className="s-red">Converteert bij jou: {e.conv} conversies, bijvoorbeeld "{e.convTerms[0]}"</span>
+                    : e.keyword ? <span className="s-red">Staat in een actief zoekwoord</span>
+                    : e.clicks > 0 ? `${e.clicks} klikken, € ${Math.round(e.cost)} in 30 dagen zonder conversie${e.examples[0] ? `, bijvoorbeeld "${e.examples[0].term}"` : ''}`
+                    : 'Nog niet gezien in de zoektermen'}
+                </div>
+              </div>
+            </label>
+          ))}
+        </div>
+      ))}
+      <label className="row" style={{ gap: 10, fontSize: 14 }}>
+        <input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} style={{ width: 20, height: 20 }} />
+        Ik heb de woorden gecontroleerd tegen wat dit bedrijf verkoopt of aanbiedt
+      </label>
+      <div className="sticky-bar">
+        <div><strong>{sel.size} woorden geselecteerd</strong>{seenCost > 0 && <span className="small" style={{ color: '#c9cfdb' }}> · kostten samen € {Math.round(seenCost)} in 30 dagen</span>}</div>
+        <button className="btn" disabled={pending || !reviewed}
+          onClick={() => start(async () => setRes(await approveStarterInline(accountId, [...sel], evidence.map((e) => e.word).filter((w) => !sel.has(w)))))}>
+          {pending ? <><span className="spinner" aria-hidden="true" /> Toevoegen in Google Ads…</> : sel.size ? `Goedkeuren en ${sel.size} woorden uitsluiten` : 'Niets uitsluiten, alles houden'}
+        </button>
+      </div>
+      {!reviewed && <span className="small">Vink eerst aan dat je de woorden hebt gecontroleerd.</span>}
+      {res && !res.ok && <Msg r={res} />}
+    </div>
+  );
+}
+
+/* Vroeg signaal per woord */
+type Sig = { word: string; cost: number; clicks: number; terms: { term: string; cost: number; clicks: number }[] };
+export function SignalList({ accountId, signals }: { accountId: string; signals: Sig[] }) {
+  const [gone, setGone] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [, start] = useTransition();
+  const act = (w: string, d: 'exclude' | 'keep') => { setBusy(w); start(async () => { const r = await signalInline(accountId, w, d); setGone((g) => ({ ...g, [w]: r.message })); setBusy(null); }); };
+  if (!signals.length) return null;
+  return (
+    <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div>
+        <h3 style={{ fontSize: 18 }}>Vroeg gesignaleerd</h3>
+        <p className="small" style={{ margin: '4px 0 0' }}>Zoektermen met een woord uit de Brandness bibliotheek, al vanaf de eerste klik. Nog geen conversie. Beslis nu, dan hoeft het niet eerst geld te kosten.</p>
+      </div>
+      <ul className="q-list">
+        {signals.map((s) => (
+          <li key={s.word} className="q-row" style={{ alignItems: 'flex-start' }}>
+            <span className="q-dot wacht" aria-hidden="true" style={{ marginTop: 6 }} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 700 }}>"{s.word}" · {s.clicks} klikken · € {Math.round(s.cost)}</div>
+              <div className="small">{s.terms.slice(0, 4).map((t) => t.term).join(' · ')}{s.terms.length > 4 ? ` · en nog ${s.terms.length - 4}` : ''}</div>
+            </div>
+            {gone[s.word] ? <span className="pill ok">{gone[s.word]}</span> : (
+              <div className="row" style={{ gap: 8 }}>
+                <button className="btn navy sm" disabled={busy === s.word} onClick={() => act(s.word, 'exclude')}>{busy === s.word ? 'Bezig…' : 'Uitsluiten'}</button>
+                <button className="btn ghost sm" disabled={busy === s.word} onClick={() => act(s.word, 'keep')}>Houden</button>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

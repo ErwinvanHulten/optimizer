@@ -20,6 +20,16 @@ export const METHODIEK: Record<string, Methodiek> = {
     kern: 'Afgekeurde producten doen niet mee in Shopping en PMax.',
     stappen: ['Merchant Center > Diagnose > Problemen met items: download het rapport.', 'Ontbrekende GTIN: aanvullen vanuit verpakking of fabrikant. Alleen bij maatwerk producten identifier_exists op false.', 'Prijs of voorraad wijkt af: feed vaker laten ophalen en automatische itemupdates aanzetten.', 'Los het op in de bron of via een aanvullende feed (Channable), niet met losse handmatige aanpassingen.'] },
 
+  merchant_not_advertised: { groep: 2, sop: 'Shopping Campaign Health Checklist', url: `${B}/checklists/shopping-campaign-health-checklist`,
+    kern: 'Een goedgekeurd product dat in geen campagne zit, levert niets op. Soms bewust, vaak per ongeluk.',
+    stappen: ['Download de lijst met producten en leg hem naast je bestsellers en voorraad.', 'Bewust uitgesloten (uitverkocht, lage marge)? Dan is er niets aan de hand.', 'Niet bewust: kijk in Shopping naar uitgesloten productgroepen en in PMax naar de listing groups per assetgroep.', 'Werk met custom labels in de feed, zodat nieuwe producten automatisch in de juiste campagne vallen.'] },
+  funnel_leak: { groep: 0, sop: 'SOP Optimize Cart and Checkout Flow', url: `${B}/sops/sop-optimize-cart-and-checkout-flow`,
+    kern: 'Betaald verkeer dat afhaakt in winkelwagen of checkout is het duurste lek in het account.',
+    stappen: ['Loop zelf de route van winkelwagen tot bevestiging door, op mobiel.', 'Check de grote afhakers: verplicht account, verzendkosten pas aan het eind, weinig betaalmethodes, trage pagina.', 'Zet een verlaten winkelwagen flow aan in de e-mail als die er nog niet is.', 'Meet na twee weken opnieuw tegen de huidige cijfers.'] },
+  irrelevant_starter: { groep: 1, sop: 'Negative Keyword Catalog', url: `${B}/catalogs/negative-keyword-catalog`,
+    kern: 'Een lijst Irrelevant voor woorden die nooit converteren, maar altijd getoetst aan het eigen bedrijf.',
+    stappen: ['Loop de voorgestelde woorden door: verkoopt of biedt dit bedrijf het wel (verhuur, tweedehands, vacatures)? Dan vinkt je het uit.', 'Voeg enkelvoud, meervoud en veelvoorkomende spelfouten toe, uitsluitingen matchen geen varianten.', 'Koppel de lijst aan alle zoek, Shopping en PMax campagnes.'] },
+
   apps_not_excluded: { groep: 1, sop: 'Content Exclusion Guidelines', url: `${B}/guidelines/content-exclusion-guidelines`,
     kern: 'Alle app categorieën uitsluiten op accountniveau. Voor PMax kan het alleen daar.',
     stappen: ['Accountniveau > Inhoud > Uitsluitingen > App categorieën: alle categorieën uitsluiten.', 'Uitzondering alleen bij een app installatie campagne.', 'Controleer na een week bij PMax > Waar advertenties werden getoond of er nog app plaatsingen tussen staan.'] },
@@ -82,7 +92,7 @@ export const methodiekFor = (detector: string): Methodiek | undefined => METHODI
 
 // Welke kaarten de app zelf kan doorvoeren, en op welk niveau
 export type ActionKey = 'apps' | 'display_off' | 'ngram' | 'brand_negatives' | 'geo' | 'pmax_automation' | 'rotation'
-  | 'budget_shift' | 'troas' | 'tcpa' | 'partners_off' | 'conversions';
+  | 'budget_shift' | 'troas' | 'tcpa' | 'partners_off' | 'conversions' | 'irrelevant';
 
 export const ACTION_INFO: Record<ActionKey, { label: string; tier: Tier }> = {
   apps: { label: 'Mobiele apps uitsluiten', tier: 'auto' },
@@ -96,7 +106,8 @@ export const ACTION_INFO: Record<ActionKey, { label: string; tier: Tier }> = {
   troas: { label: 'tROAS aanpassen', tier: 'akkoord' },
   tcpa: { label: 'tCPA aanpassen', tier: 'akkoord' },
   partners_off: { label: 'Zoekpartners uit', tier: 'akkoord' },
-  conversions: { label: 'Conversieactie naar secundair', tier: 'akkoord' }
+  conversions: { label: 'Conversieactie naar secundair', tier: 'akkoord' },
+  irrelevant: { label: 'Irrelevante woorden uitsluiten', tier: 'akkoord' }
 };
 
 export function actionKeyFor(card: { detector: string; fingerprint: string; change?: any }): ActionKey | null {

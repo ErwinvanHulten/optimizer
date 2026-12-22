@@ -66,3 +66,66 @@ export function ActionCard({ c, accountId, hint }: { c: any; accountId: string; 
     </article>
   );
 }
+
+const n0 = (n: number) => Math.round(n).toLocaleString('nl-NL');
+const p0 = (n: number) => Math.round(n * 100) + '%';
+
+export function FunnelView({ f }: { f: any }) {
+  if (!f) return null;
+  const measured = f.measured?.cart && f.measured?.checkout;
+  const stages = [
+    { label: 'Klikken', v: f.clicks },
+    { label: 'Winkelwagen', v: f.cart },
+    { label: 'Checkout', v: f.checkout },
+    { label: 'Aankoop', v: f.purchase }
+  ];
+  const max = Math.max(1, f.clicks);
+  const cartAb = f.cart ? 1 - f.purchase / f.cart : 0;
+  const coAb = f.checkout ? 1 - f.purchase / f.checkout : 0;
+  return (
+    <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div className="row between">
+        <h2 style={{ fontSize: 18 }}>Funnel, laatste 30 dagen</h2>
+        <span className="small">advertentieverkeer van actieve campagnes</span>
+      </div>
+      {!measured && <div className="alert info" style={{ fontSize: 13 }}>Winkelwagen of checkout wordt niet gemeten. Voeg add_to_cart en begin_checkout toe als secundaire conversies, dan zie je waar bezoekers afhaken.</div>}
+      <div className="funnel">
+        {stages.map((s, i) => (
+          <div key={s.label}>
+            <div className="f-row">
+              <span>{s.label}</span>
+              <div className="f-bar"><span style={{ width: `${Math.max(1.5, (s.v / max) * 100)}%` }} /></div>
+              <strong style={{ textAlign: 'right' }}>{n0(s.v)}</strong>
+            </div>
+            {i > 0 && stages[i - 1].v > 0 && measured && (
+              <div className={`f-drop ${(i === 3 && coAb > 0.5) || (i === 2 && f.cart && 1 - f.checkout / f.cart > 0.6) ? 'bad' : ''}`}>
+                {p0(s.v / stages[i - 1].v)} gaat door{i === 3 ? ` · ${p0(coAb)} van de checkouts haakt af (grens 50%)` : i === 2 ? ` · ${p0(cartAb)} van de winkelwagens wordt geen aankoop (gebruikelijk 65 tot 75%)` : ''}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      {measured && (f.perCampaign ?? []).length > 0 && (
+        <details>
+          <summary style={{ cursor: 'pointer', fontSize: 14, fontWeight: 700 }}>Per campagne</summary>
+          <div className="scroll" style={{ marginTop: 10 }}>
+            <table className="t">
+              <thead><tr><th scope="col">Campagne</th><th scope="col">Kosten</th><th scope="col">Klikken</th><th scope="col">Winkelwagen</th><th scope="col">Checkout</th><th scope="col">Aankoop</th><th scope="col">Winkelwagen verlaten</th></tr></thead>
+              <tbody>
+                {f.perCampaign.slice(0, 15).map((c: any) => {
+                  const ab = c.cart ? 1 - c.purchase / c.cart : null;
+                  return (
+                    <tr key={c.id}>
+                      <th scope="row" style={{ fontWeight: 400 }}>{c.name}</th><td>€ {n0(c.cost)}</td><td>{n0(c.clicks)}</td><td>{n0(c.cart)}</td><td>{n0(c.checkout)}</td><td>{n0(c.purchase)}</td>
+                      <td className={ab != null && ab >= 0.85 && c.cart >= 10 ? 's-red' : ''} style={{ fontWeight: 700 }}>{ab != null ? p0(ab) : '–'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
+    </section>
+  );
+}

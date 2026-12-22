@@ -11,6 +11,21 @@ import { runAutomations } from './automation';
 import { warningsFor } from './warnings';
 import { logEvent } from './events';
 import { measureDue } from './measure';
+import { Progress } from './progress';
+import { getConversionDetails, getFunnel, type Funnel, type ConvDetail } from './conversions';
+import { runConversionChecks, runFunnelChecks } from './detectors/conversions';
+import { STARTER, starterEvidence, earlySignals, type StarterWord } from './negatives';
+
+const eurS = (n: number) => '€ ' + Math.round(n).toLocaleString('nl-NL');
+const nl = (n: number) => Math.round(n).toLocaleString('nl-NL');
+
+async function loadLibrary(): Promise<StarterWord[]> {
+  try {
+    const { data } = await supabaseAdmin().from('negative_library').select('word,category,model').eq('active', true);
+    if (data && data.length) return data as StarterWord[];
+  } catch { /* tabel nog niet aangemaakt */ }
+  return STARTER;
+}
 
 export const parseBrandTerms = (s: string | null | undefined) =>
   String(s ?? '').split(/[,\n;]/).map((t) => t.trim().toLowerCase()).filter((t) => t.length >= 2);
@@ -35,7 +50,7 @@ export async function refreshLinkStatus(accountId: string) {
   return next;
 }
 
-export async function runAccount(accountId: string) {
+export async function runAccount(accountId: string, trigger: 'nacht' | 'handmatig' = 'nacht') {
   const sb = supabaseAdmin();
   const { data: acc, error } = await sb.from('accounts').select('*').eq('id', accountId).single();
   if (error || !acc) throw new Error('Account niet gevonden');
@@ -44,6 +59,7 @@ export async function runAccount(accountId: string) {
     if (s !== 'active') return { skipped: 'Uitnodiging nog niet geaccepteerd' };
   }
   const cid = acc.customer_id as string;
+  const prog = await Progress.start(acc.id, trigger);
   try {
     const { today, dates } = amsterdamDates(30);
     const d14 = new Set(dates.slice(-14));
@@ -51,10 +67,33 @@ export async function runAccount(accountId: string) {
     const brandTerms = parseBrandTerms(acc.brand_terms);
     const { data: keptRows } = await sb.from('ngram_decisions').select('ngram').eq('account_id', acc.id).eq('decision', 'keep').gte('decided_at', new Date(Date.now() - 90 * 86400000).toISOString());
     const keepNgrams = (keptRows ?? []).map((r) => String(r.ngram));
-    const [rows, daily, searchTerms, negKw, conversions, mtdCost, settings] = await Promise.all([
-      getCampaigns(cid), getDaily(cid), getSearchTerms(cid), getNegativesAndKeywords(cid), getConversionActions(cid), getMonthToDateCost(cid),
-      getSettings(cid, brandTerms)
+    const model = acc.model === 'leadgen' ? 'leadgen' : 'ecommerce';
+    const [rows, daily, searchTerms, negKw, conversions, mtdCost, settings, convDetails, library, decisions] = await Promise.all([
+      prog.track(getCampaigns(cid), 'campagnes', (r) => `${r.filter((c) => c.status === 'ENABLED').length} actieve campagnes gelezen, ${eurS(r.reduce((t, c) => t + c.cost30, 0))} besteed in 30 dagen`),
+      getDaily(cid),
+      prog.track(getSearchTerms(cid), 'zoektermen', (r) => `${nl(r.length)} zoektermen doorzocht`),
+      getNegativesAndKeywords(cid), getConversionActions(cid), getMonthToDateCost(cid),
+      prog.track(getSettings(cid, brandTerms), 'instellingen', (r) => `Instellingen gecontroleerd${r.errors.length ? `, ${r.errors.length} check(s) overgeslagen` : ''}`),
+      prog.track(getConversionDetails(cid).catch(() => null as ConvDetail[] | null), 'conversies', (r) => r ? `${r.length} conversieacties geverifieerd` : 'Conversiedetails niet beschikbaar'),
+      loadLibrary(),
+      sb.from('ngram_decisions').select('ngram,decision').eq('account_id', acc.id).then((r) => r.data ?? [])
     ]);
+    const enabledCamps = rows.filter((c) => c.status === 'ENABLED');
+    let funnel: Funnel | null = null;
+    if (model === 'ecommerce') {
+      try {
+        funnel = await getFunnel(cid, rows);
+        await prog.set('funnel', funnel.measured.cart && funnel.measured.checkout
+          ? `Funnel: ${nl(funnel.clicks)} klikken → ${nl(funnel.cart)} winkelwagens → ${nl(funnel.checkout)} checkouts → ${nl(funnel.purchase)} aankopen`
+          : 'Funnel niet volledig te meten: winkelwagen of checkout ontbreekt');
+      } catch { await prog.set('funnel', 'Funnel kon niet worden opgehaald', 'fout'); }
+    } else await prog.set('funnel', 'Funnel: niet van toepassing bij leadgen', 'overgeslagen');
+
+    // Startlijst irrelevante woorden en vroeg signaal, getoetst aan de eigen data
+    const decided = new Set(decisions.map((d: any) => String(d.ngram)));
+    const evidence = starterEvidence(library, model, searchTerms, negKw.keywords, negKw.negatives);
+    const signals = earlySignals(library.filter((w) => w.model === 'all' || w.model === model).map((w) => w.word), searchTerms, new Set([...decided, ...negKw.negatives]));
+    await sb.from('accounts').update({ funnel, starter_review: evidence, early_signals: signals }).eq('id', acc.id);
 
     const campaigns: Campaign[] = rows.map((c) => {
       const last = daily.filter((d) => d.campaign_id === c.campaign_id && d14.has(d.date));
@@ -106,8 +145,16 @@ export async function runAccount(accountId: string) {
 
     const drafts = [
       ...runDetectors({ account, campaigns, daily, searchTerms, negatives: negKw.negatives, keywords: negKw.keywords, conversions, mtdCost, today, dates, brandTerms, keepNgrams }),
-      ...runSettingsChecks({ account, campaigns, s: settings, brandTerms, negatives: negKw.negatives, keywords: negKw.keywords, learningDays })
+      ...runSettingsChecks({ account, campaigns, s: settings, brandTerms, negatives: negKw.negatives, keywords: negKw.keywords, learningDays }),
+      ...(convDetails ? runConversionChecks(model, convDetails) : []),
+      ...runFunnelChecks(model, funnel)
     ].map((d) => ({ ...d, sop_url: d.sop_url ?? methodiekFor(d.detector)?.url ?? null }));
+
+    // Labels aanvullen met wat er gevonden is
+    const nConv = drafts.filter((d) => d.detector === 'primary_conversions').length;
+    const nSet = drafts.filter((d) => d.fingerprint.startsWith('settings:')).length;
+    prog.set('instellingen', `17 instellingen gecontroleerd${nSet ? `, ${nSet} ${nSet === 1 ? 'afwijking' : 'afwijkingen'}` : ', alles in orde'}${settings.errors.length ? ` (${settings.errors.length} overgeslagen)` : ''}`);
+    if (convDetails) prog.set('conversies', `${convDetails.length} conversieacties geverifieerd${nConv ? `, ${nConv} ${nConv === 1 ? 'aandachtspunt' : 'aandachtspunten'}` : ', sturing klopt'}`);
 
     // Data gedreven waarschuwingen per kaart
     const statMap = new Map(campaigns.map((c) => [c.campaign_id, { campaign_id: c.campaign_id, name: c.name, bidding_status: statusById.get(c.campaign_id) ?? null, conv30: c.conv30 }]));
@@ -134,15 +181,19 @@ export async function runAccount(accountId: string) {
     if (stale.length) await sb.from('action_cards').update({ status: 'expired', updated_at: new Date().toISOString() }).in('id', stale);
 
     const { data: openNow } = await sb.from('action_cards').select('prio').eq('account_id', acc.id).eq('status', 'open');
+    const newScore = scoreFrom(openNow ?? []);
+    await prog.set('kansen', `${fresh.length ? `${fresh.length} nieuwe ${fresh.length === 1 ? 'kans' : 'kansen'}` : 'Geen nieuwe kansen'} · ${(openNow ?? []).length} open · score ${acc.score ?? '–'} → ${newScore}`);
+    await prog.finish({ fresh: fresh.length, open: (openNow ?? []).length, scoreBefore: acc.score, scoreAfter: newScore, campaigns: enabledCamps.length, terms: searchTerms.length });
     await sb.from('accounts').update({
-      score: scoreFrom(openNow ?? []), last_synced_at: new Date().toISOString(),
+      score: newScore, last_synced_at: new Date().toISOString(),
       last_error: settings.errors.length ? `Deel van de checks overgeslagen: ${settings.errors.join(' | ')}`.slice(0, 500) : null
     }).eq('id', acc.id);
 
     // Live feed: analyse en nieuwe kansen
-    const checks = 24; // 7 prestatie detectoren + 17 instellingschecks
-    await logEvent(acc.id, 'analyse', `Analyse uitgevoerd: ${campaigns.length} campagnes, ${searchTerms.length} zoektermen, ${checks} checks`, {
-      detail: settings.errors.length ? `${settings.errors.length} check(s) overgeslagen` : undefined, meta: { checks, campaigns: campaigns.length, terms: searchTerms.length }
+    const checks = 24 + (convDetails ? 8 : 0) + (funnel ? 2 : 0);
+    await logEvent(acc.id, 'analyse', `Analyse uitgevoerd: ${enabledCamps.length} campagnes, ${nl(searchTerms.length)} zoektermen, ${checks} checks`, {
+      detail: `${fresh.length ? `${fresh.length} nieuwe kansen` : 'Geen nieuwe kansen'} · score ${acc.score ?? '–'} → ${newScore}${settings.errors.length ? ` · ${settings.errors.length} check(s) overgeslagen` : ''}`,
+      meta: { checks, campaigns: enabledCamps.length, terms: searchTerms.length, analysis: prog.id, steps: prog.steps.map((x) => ({ label: x.label, status: x.status })) }
     });
     for (const d of fresh.slice(0, 5)) {
       await logEvent(acc.id, 'gevonden', d.title, { detail: d.impact_label ?? undefined, meta: { detector: d.detector, prio: d.prio } });
@@ -160,6 +211,7 @@ export async function runAccount(accountId: string) {
     return { cards: drafts.length, auto: auto.applied };
   } catch (e) {
     const msg = errorText(e);
+    await prog.fail(msg);
     await sb.from('accounts').update({ last_error: msg.slice(0, 500), last_synced_at: new Date().toISOString() }).eq('id', acc.id);
     throw new Error(msg);
   }

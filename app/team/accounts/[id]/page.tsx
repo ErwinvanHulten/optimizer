@@ -1,8 +1,8 @@
 import Link from 'next/link';
 import { supabaseServer } from '@/lib/supabase/server';
 import { eur, num, pct } from '@/lib/format';
-import { LiveFeed, Counter, type FeedEvent } from '../../../live';
-import { Flash, bucketOf } from './shared';
+import { LiveFeed, Counter, AnalysisRun, type FeedEvent } from '../../../live';
+import { Flash, bucketOf, FunnelView } from './shared';
 import { actionKeyFor, ACTION_INFO } from '@/lib/methodiek';
 
 export const dynamic = 'force-dynamic';
@@ -12,18 +12,19 @@ const PERIODS: Record<string, { label: string; days: number }> = {
   '1': { label: 'Gisteren', days: 1 }, '7': { label: '7 dagen', days: 7 }, '14': { label: '14 dagen', days: 14 }, '30': { label: '30 dagen', days: 30 }
 };
 
-export default async function Overzicht({ params, searchParams }: { params: { id: string }; searchParams: { m?: string; e?: string; p?: string } }) {
+export default async function Overzicht({ params, searchParams }: { params: { id: string }; searchParams: { m?: string; e?: string; p?: string; alle?: string } }) {
   const sb = supabaseServer();
   const pkey = PERIODS[searchParams.p ?? ''] ? searchParams.p! : '30';
   const days = PERIODS[pkey].days;
   const monthStart = new Date(); monthStart.setDate(1); monthStart.setHours(0, 0, 0, 0);
-  const [{ data: a }, { data: daily }, { data: camps }, { data: feed }, { data: monthEv }, { data: open }] = await Promise.all([
+  const [{ data: a }, { data: daily }, { data: camps }, { data: feed }, { data: monthEv }, { data: open }, { data: runs }] = await Promise.all([
     sb.from('accounts').select('*').eq('id', params.id).single(),
     sb.from('daily_stats').select('date,cost,conv,value').eq('account_id', params.id).limit(10000),
     sb.from('campaign_stats').select('*').eq('account_id', params.id).order('cost30', { ascending: false }),
     sb.from('events').select('*').eq('account_id', params.id).order('created_at', { ascending: false }).limit(12),
     sb.from('events').select('kind,amount').eq('account_id', params.id).gte('created_at', monthStart.toISOString()).limit(5000),
-    sb.from('action_cards').select('detector,fingerprint,change,impact_value,prio').eq('account_id', params.id).eq('status', 'open')
+    sb.from('action_cards').select('detector,fingerprint,change,impact_value,prio').eq('account_id', params.id).eq('status', 'open'),
+    sb.from('analyses').select('*').eq('account_id', params.id).order('started_at', { ascending: false }).limit(8)
   ]);
   if (!a) return null;
   const ecom = a.model === 'ecommerce';
@@ -57,11 +58,16 @@ export default async function Overzicht({ params, searchParams }: { params: { id
   const todoPot = todos.reduce((t, x) => t + Number(x.impact_value || 0), 0);
   const autoQueued = cards.filter((x) => { const k = actionKeyFor(x); return k && ACTION_INFO[k].tier === 'auto'; }).length;
   const base = `/team/accounts/${a.id}`;
-  const cs = camps ?? [];
+  const allCamps = camps ?? [];
+  const showAll = searchParams.alle === '1';
+  const cs = showAll ? allCamps : allCamps.filter((x) => String(x.status) === 'ENABLED');
+  const hidden = allCamps.length - allCamps.filter((x) => String(x.status) === 'ENABLED').length;
 
   return (
     <>
       <Flash sp={searchParams} />
+
+      <AnalysisRun accountId={a.id} initial={(runs ?? [])[0] ?? null} history={(runs ?? []) as any[]} />
 
       {!a.basis_done_at && a.last_synced_at && inB('basis').length > 0 && (
         <Link href={`${base}/basis`} className="cta-banner">
@@ -90,6 +96,8 @@ export default async function Overzicht({ params, searchParams }: { params: { id
         )}
       </section>
 
+      {ecom && <FunnelView f={a.funnel} />}
+
       <section className="grid g4" aria-label="Wat er klaarstaat">
         <Link href={`${base}/basis`} className="card tile"><div className="stat-label">Basis op orde</div><div className="stat">{inB('basis').length ? inB('basis').length : '✓'}</div><div className="small">{inB('basis').length ? 'instellingen te doen' : a.last_synced_at ? 'alles staat goed' : 'na eerste analyse'}</div></Link>
         <Link href={`${base}/todos`} className="card tile"><div className="stat-label">To-do's</div><div className="stat">{todos.length}</div><div className="small">{ecom && todoPot ? `samen ${eur(todoPot)} winst / mnd potentieel` : 'wachten op jouw akkoord'}</div></Link>
@@ -110,7 +118,10 @@ export default async function Overzicht({ params, searchParams }: { params: { id
       </section>
 
       <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <h2 style={{ fontSize: 18 }}>Campagnes, laatste 30 dagen</h2>
+        <div className="row between">
+          <h2 style={{ fontSize: 18 }}>{showAll ? 'Alle campagnes' : 'Actieve campagnes'}, laatste 30 dagen</h2>
+          {hidden > 0 && <Link href={showAll ? `${base}?p=${pkey}` : `${base}?p=${pkey}&alle=1`} className="small">{showAll ? 'Alleen actieve tonen' : `Toon ook ${hidden} gepauzeerde`}</Link>}
+        </div>
         <div className="scroll">
           <table className="t">
             <thead><tr>

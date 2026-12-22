@@ -25,7 +25,7 @@ export default async function AccountLayout({ children, params }: { children: Re
   const cards = open ?? [];
   const disabled = new Set((prefs ?? []).filter((p) => !p.enabled).map((p) => p.action_key));
   const n = (b: string) => cards.filter((c) => bucketOf(c) === b).length;
-  const basisOpen = n('basis');
+  const basisOpen = n('basis') + (a.last_synced_at && !a.starter_done_at && ((a.starter_review as any[]) ?? []).length ? 1 : 0);
   const ngram = cards.find((c) => c.detector === 'ngram_waste');
   const queued = cards.filter((c) => { const k = actionKeyFor(c); return !!k && ACTION_INFO[k].tier === 'auto' && !disabled.has(k); }).length;
   const partial = a.last_error?.startsWith('Deel van');

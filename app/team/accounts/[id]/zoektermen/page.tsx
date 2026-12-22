@@ -1,6 +1,6 @@
 import { supabaseServer } from '@/lib/supabase/server';
 import { eur } from '@/lib/format';
-import { NgramReview } from '../ui';
+import { NgramReview, SignalList } from '../ui';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -8,7 +8,7 @@ export const maxDuration = 120;
 export default async function Zoektermen({ params }: { params: { id: string } }) {
   const sb = supabaseServer();
   const [{ data: a }, { data: card }, { data: decisions }] = await Promise.all([
-    sb.from('accounts').select('id,last_synced_at,model').eq('id', params.id).single(),
+    sb.from('accounts').select('id,last_synced_at,model,early_signals').eq('id', params.id).single(),
     sb.from('action_cards').select('*').eq('account_id', params.id).eq('status', 'open').eq('detector', 'ngram_waste').maybeSingle(),
     sb.from('ngram_decisions').select('ngram,decision,decided_at').eq('account_id', params.id).order('decided_at', { ascending: false }).limit(60)
   ]);
@@ -29,6 +29,8 @@ export default async function Zoektermen({ params }: { params: { id: string } })
             : a.last_synced_at ? 'Geen woordcombinaties boven de drempel. Je kunt hieronder wel zelf woorden uitsluiten.' : 'Draai eerst een analyse.'}
         </p>
       </div>
+
+      <SignalList accountId={a.id} signals={((a.early_signals as any[]) ?? [])} />
 
       <NgramReview accountId={a.id} cardId={card?.id ?? null} grams={grams} threshold={threshold} />
 

@@ -1,0 +1,84 @@
+// Conversiedetails en funnel ophalen. Elke query apart beveiligd: een fout hier breekt de rest niet.
+import { enums } from 'google-ads-api';
+import { customer } from './gads';
+
+const nm = (e: Record<string | number, string | number>, v: unknown) => (typeof v === 'number' ? String(e[v] ?? v) : String(v ?? ''));
+
+export type ConvDetail = {
+  resource: string; name: string; category: string; type: string; primary: boolean; counting: string; attribution: string;
+  defaultValue: number; alwaysDefault: boolean; conv30: number; value30: number; conv7: number;
+};
+export type FunnelStage = { clicks: number; cart: number; checkout: number; purchase: number; cost: number };
+export type Funnel = FunnelStage & {
+  measured: { cart: boolean; checkout: boolean; purchase: boolean };
+  perCampaign: (FunnelStage & { id: string; name: string })[];
+};
+
+export const MICRO = ['ADD_TO_CART', 'BEGIN_CHECKOUT', 'PAGE_VIEW', 'ENGAGEMENT', 'DOWNLOAD', 'SIGNUP', 'OUTBOUND_CLICK', 'GET_DIRECTIONS', 'STORE_VISIT', 'DEFAULT'];
+export const LEAD = ['SUBMIT_LEAD_FORM', 'PHONE_CALL_LEAD', 'IMPORTED_LEAD', 'QUALIFIED_LEAD', 'CONVERTED_LEAD', 'CONTACT', 'BOOK_APPOINTMENT', 'REQUEST_QUOTE'];
+
+export async function getConversionDetails(cid: string): Promise<ConvDetail[]> {
+  const c: any = await customer(cid);
+  const actions = await c.query(`
+    SELECT conversion_action.resource_name, conversion_action.name, conversion_action.category, conversion_action.type,
+      conversion_action.primary_for_goal, conversion_action.counting_type, conversion_action.attribution_model_settings.attribution_model,
+      conversion_action.value_settings.default_value, conversion_action.value_settings.always_use_default_value
+    FROM conversion_action WHERE conversion_action.status = 'ENABLED'`);
+  const per = async (range: string) => {
+    const rows = await c.query(`
+      SELECT segments.conversion_action, metrics.all_conversions, metrics.all_conversions_value
+      FROM customer WHERE segments.date DURING ${range}`);
+    const m = new Map<string, { conv: number; value: number }>();
+    for (const r of rows) {
+      const k = String(r.segments?.conversion_action);
+      const cur = m.get(k) ?? { conv: 0, value: 0 };
+      cur.conv += Number(r.metrics?.all_conversions ?? 0); cur.value += Number(r.metrics?.all_conversions_value ?? 0);
+      m.set(k, cur);
+    }
+    return m;
+  };
+  const [m30, m7] = await Promise.all([per('LAST_30_DAYS'), per('LAST_7_DAYS')]);
+  return actions.map((r: any) => {
+    const a = r.conversion_action;
+    const rn = String(a.resource_name);
+    return {
+      resource: rn, name: String(a.name ?? ''),
+      category: nm(enums.ConversionActionCategory as never, a.category),
+      type: nm(enums.ConversionActionType as never, a.type),
+      primary: Boolean(a.primary_for_goal),
+      counting: nm(enums.ConversionActionCountingType as never, a.counting_type),
+      attribution: nm(enums.AttributionModel as never, a.attribution_model_settings?.attribution_model),
+      defaultValue: Number(a.value_settings?.default_value ?? 0),
+      alwaysDefault: Boolean(a.value_settings?.always_use_default_value),
+      conv30: m30.get(rn)?.conv ?? 0, value30: m30.get(rn)?.value ?? 0, conv7: m7.get(rn)?.conv ?? 0
+    };
+  });
+}
+
+// Funnel per actieve campagne: klikken en kosten uit de campagnedata, stappen uit de conversiecategorieën
+export async function getFunnel(cid: string, campaigns: { campaign_id: string; name: string; status: string; clicks30: number; cost30: number }[]): Promise<Funnel> {
+  const c: any = await customer(cid);
+  const rows = await c.query(`
+    SELECT campaign.id, campaign.status, segments.conversion_action_category, metrics.all_conversions
+    FROM campaign
+    WHERE segments.date DURING LAST_30_DAYS AND campaign.status = 'ENABLED'
+      AND segments.conversion_action_category IN ('ADD_TO_CART', 'BEGIN_CHECKOUT', 'PURCHASE')`);
+  const by = new Map<string, { cart: number; checkout: number; purchase: number }>();
+  const seen = { cart: false, checkout: false, purchase: false };
+  for (const r of rows) {
+    const id = String(r.campaign?.id);
+    const cat = nm(enums.ConversionActionCategory as never, r.segments?.conversion_action_category);
+    const v = Number(r.metrics?.all_conversions ?? 0);
+    const cur = by.get(id) ?? { cart: 0, checkout: 0, purchase: 0 };
+    if (cat === 'ADD_TO_CART') { cur.cart += v; if (v > 0) seen.cart = true; }
+    if (cat === 'BEGIN_CHECKOUT') { cur.checkout += v; if (v > 0) seen.checkout = true; }
+    if (cat === 'PURCHASE') { cur.purchase += v; if (v > 0) seen.purchase = true; }
+    by.set(id, cur);
+  }
+  const perCampaign = campaigns.filter((x) => x.status === 'ENABLED' && (x.clicks30 > 0 || by.has(x.campaign_id))).map((x) => ({
+    id: x.campaign_id, name: x.name, clicks: x.clicks30, cost: x.cost30,
+    cart: Math.round(by.get(x.campaign_id)?.cart ?? 0), checkout: Math.round(by.get(x.campaign_id)?.checkout ?? 0), purchase: Math.round(by.get(x.campaign_id)?.purchase ?? 0)
+  })).sort((a, b) => b.cost - a.cost);
+  const tot = perCampaign.reduce((t, x) => ({ clicks: t.clicks + x.clicks, cart: t.cart + x.cart, checkout: t.checkout + x.checkout, purchase: t.purchase + x.purchase, cost: t.cost + x.cost }), { clicks: 0, cart: 0, checkout: 0, purchase: 0, cost: 0 });
+  return { ...tot, measured: seen, perCampaign };
+}

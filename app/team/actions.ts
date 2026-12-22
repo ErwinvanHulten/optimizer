@@ -79,7 +79,7 @@ export async function analyseNow(fd: FormData) {
   const id = String(fd.get('id'));
   let msg = 'analysed';
   try {
-    const r = await runAccount(id);
+    const r = await runAccount(id, 'handmatig');
     if ('skipped' in r) msg = 'pending';
   } catch (e) {
     redirect(`/team/accounts/${id}?e=` + encodeURIComponent((e as Error).message));
@@ -274,4 +274,62 @@ export async function basisFinishInline(accountId: string): Promise<InlineResult
   await supabaseAdmin().from('accounts').update({ basis_done_at: new Date().toISOString() }).eq('id', accountId);
   refresh(accountId);
   return { ok: true, message: 'Basis op orde' };
+}
+
+// Startlijst irrelevante woorden: alleen wat de gebruiker heeft aangevinkt gaat de lijst in
+export async function approveStarterInline(accountId: string, selected: string[], rejected: string[]): Promise<InlineResult> {
+  const p = await requireTeam();
+  const sb = supabaseAdmin();
+  try {
+    let message = 'Niets uitgesloten';
+    if (selected.length) {
+      const r = await applyChange({ id: null, account_id: accountId, detector: 'irrelevant_starter', fingerprint: 'starter:irrelevant', campaign_id: null, change: { words: selected } }, 'irrelevant', 'app', p.id, { skipSafety: true });
+      message = r.description;
+    }
+    const now = new Date().toISOString();
+    const rows = [
+      ...selected.map((w) => ({ account_id: accountId, ngram: w, decision: 'exclude', decided_by: p.id, decided_at: now })),
+      ...rejected.map((w) => ({ account_id: accountId, ngram: w, decision: 'keep', decided_by: p.id, decided_at: now }))
+    ];
+    if (rows.length) await sb.from('ngram_decisions').upsert(rows);
+    await sb.from('accounts').update({ starter_done_at: now }).eq('id', accountId);
+    refresh(accountId);
+    return { ok: true, message };
+  } catch (e) { return fail(e); }
+}
+
+// Vroeg signaal: één woord uitsluiten of bewust houden
+export async function signalInline(accountId: string, word: string, decision: 'exclude' | 'keep'): Promise<InlineResult> {
+  const p = await requireTeam();
+  const sb = supabaseAdmin();
+  try {
+    let message = `"${word}" wordt niet meer gesignaleerd`;
+    if (decision === 'exclude') {
+      const r = await applyChange({ id: null, account_id: accountId, detector: 'irrelevant_starter', fingerprint: 'signal:irrelevant', campaign_id: null, change: { words: [word] } }, 'irrelevant', 'app', p.id, { skipSafety: true });
+      message = r.description;
+    }
+    await sb.from('ngram_decisions').upsert({ account_id: accountId, ngram: word, decision, decided_by: p.id, decided_at: new Date().toISOString() });
+    const { data: acc } = await sb.from('accounts').select('early_signals').eq('id', accountId).single();
+    await sb.from('accounts').update({ early_signals: ((acc?.early_signals as any[]) ?? []).filter((s) => s.word !== word) }).eq('id', accountId);
+    refresh(accountId);
+    return { ok: true, message };
+  } catch (e) { return fail(e); }
+}
+
+// Brandness bibliotheek
+export async function addLibraryWord(fd: FormData) {
+  const p = await requireTeam();
+  const words = String(fd.get('word') ?? '').split(/[,\n]/).map((w) => w.toLowerCase().trim()).filter((w) => w.length >= 2);
+  const category = String(fd.get('category') || 'Eigen woorden').slice(0, 60);
+  const model = ['all', 'ecommerce', 'leadgen'].includes(String(fd.get('model'))) ? String(fd.get('model')) : 'all';
+  if (words.length) await supabaseServer().from('negative_library').upsert(words.map((word) => ({ word, category, model, active: true, added_by: p.id })));
+  revalidatePath('/team/instellingen');
+  redirect('/team/instellingen?m=lib#bibliotheek');
+}
+
+export async function removeLibraryWord(fd: FormData) {
+  await requireTeam();
+  await supabaseServer().from('negative_library').update({ active: false }).eq('word', String(fd.get('word')));
+  revalidatePath('/team/instellingen');
+  redirect('/team/instellingen#bibliotheek');
 }

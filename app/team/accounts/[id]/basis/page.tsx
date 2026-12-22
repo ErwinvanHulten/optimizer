@@ -1,15 +1,16 @@
 import { supabaseServer } from '@/lib/supabase/server';
 import { actionKeyFor, basisKind, BASIS_AUTO, BASIS_LABELS, methodiekFor } from '@/lib/methodiek';
-import { BasisRunner, ManualDone } from '../ui';
+import { BasisRunner, ManualDone, StarterReview } from '../ui';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
 
 export default async function Basis({ params }: { params: { id: string } }) {
   const sb = supabaseServer();
-  const [{ data: a }, { data: open }] = await Promise.all([
-    sb.from('accounts').select('id,last_synced_at,basis_done_at,brand_terms').eq('id', params.id).single(),
-    sb.from('action_cards').select('*').eq('account_id', params.id).eq('status', 'open')
+  const [{ data: a }, { data: open }, { data: decided }] = await Promise.all([
+    sb.from('accounts').select('id,last_synced_at,basis_done_at,brand_terms,starter_review,starter_done_at').eq('id', params.id).single(),
+    sb.from('action_cards').select('*').eq('account_id', params.id).eq('status', 'open'),
+    sb.from('ngram_decisions').select('ngram').eq('account_id', params.id)
   ]);
   if (!a) return null;
   const cards = (open ?? []).filter((c) => basisKind(c));
@@ -19,6 +20,8 @@ export default async function Basis({ params }: { params: { id: string } }) {
     return { key: k, cardId: c?.id ?? null, label: BASIS_LABELS[k].label, uitleg: BASIS_LABELS[k].uitleg, detail: c ? c.title : null };
   });
   const manual = cards.filter((c) => basisKind(c) === 'manual');
+  const done = new Set((decided ?? []).map((d) => String(d.ngram)));
+  const evidence = ((a.starter_review as any[]) ?? []).filter((e) => !done.has(e.word));
 
   return (
     <>
@@ -31,6 +34,8 @@ export default async function Basis({ params }: { params: { id: string } }) {
       {!a.brand_terms && <div className="alert info">Vul bij Instellingen de merktermen in. Zonder merktermen kan de Optimizer geen merkuitsluitingen instellen.</div>}
 
       <BasisRunner accountId={a.id} items={items} analysed={!!a.last_synced_at} />
+
+      {a.last_synced_at && <StarterReview accountId={a.id} evidence={evidence} done={!!a.starter_done_at} />}
 
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div>

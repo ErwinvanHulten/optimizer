@@ -270,22 +270,58 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
   });
 
   // 15. Merchant Center afkeuringen
-  if (s.merchant && s.merchant.notEligible.length) {
-    const n = s.merchant.notEligible.length;
-    const byIssue = new Map<string, number>();
-    s.merchant.notEligible.forEach((p) => byIssue.set(p.issue, (byIssue.get(p.issue) ?? 0) + 1));
-    const top = [...byIssue.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
-    out.push({
-      fingerprint: 'settings:merchant', detector: 'merchant_disapproved', module: 'Feed', prio: n >= 10 ? 'hoog' : 'middel',
-      title: `${n}${n >= 500 ? '+' : ''} producten worden niet getoond in Shopping`,
-      why_team: 'Producten met status Niet geschikt in de gekoppelde Merchant Center. Meest voorkomende oorzaken staan hieronder.',
-      title_client: `${n} producten weer zichtbaar maken in Google`,
-      why_client: 'Google toont een aantal producten niet door ontbrekende of foute gegevens. We zetten op een rij wat er aangevuld moet worden.',
-      change_text: top.map(([k, v]) => `${v}x  ${k}`).join('\n'),
-      change: { type: 'merchant', count: n }, sop_ref: 'Feed Auditor',
-      impact_value: 0, impact_label: 'Meer vertoningen', confidence: 'hoog'
-    });
-  }
+  if (s.merchant && s.merchant.notEligible.length) out.push(...merchantCards(s.merchant));
 
   return out;
+}
+
+// Merchant Center: niet geadverteerd (dekking) apart van echte afkeuringen (feed)
+const NOT_ADVERTISED = /no campaigns|not.*in.*campaign|geen campagne/i;
+const FIXES: { re: RegExp; label: string; fix: string }[] = [
+  { re: /overlay|watermark|promotional/i, label: 'Tekst of sticker op de productfoto', fix: 'Gebruik een schone hoofdfoto zonder tekst, logo of actiesticker. In Channable kun je een andere afbeelding als image_link kiezen.' },
+  { re: /title/i, label: 'Producttitel ontbreekt of klopt niet', fix: 'Bouw in Channable een titelregel op uit merk, producttype en kenmerken. Geen actietekst of hoofdletters.' },
+  { re: /gtin|identifier|mpn|brand/i, label: 'GTIN, merk of MPN ontbreekt', fix: 'Vul de GTIN (EAN) en het merk aan vanuit de leverancier, of zet identifier_exists op no als het product echt geen EAN heeft.' },
+  { re: /price|prijs/i, label: 'Prijs wijkt af van de website', fix: 'Laat de feed vaker verversen en zet automatische artikelupdates aan in Merchant Center.' },
+  { re: /availab|stock|voorraad/i, label: 'Voorraad wijkt af van de website', fix: 'Laat de feed vaker verversen, of synchroniseer voorraad elk uur bij snel wisselend aanbod.' },
+  { re: /image|afbeelding/i, label: 'Afbeelding ontbreekt of is te klein', fix: 'Minimaal 800x800 pixels, liefst 1500x1500, product goed in beeld op een witte achtergrond.' },
+  { re: /landing|website|url|page/i, label: 'Probleem met de productpagina', fix: 'Check of de link werkt, niet doorverwijst en hetzelfde product met dezelfde prijs toont.' },
+  { re: /polic|beleid|restrict/i, label: 'Valt onder een advertentiebeleid', fix: 'Bekijk in Merchant Center bij Diagnose welk beleid het is. Soms is een beoordeling aanvragen genoeg.' }
+];
+
+function merchantCards(m: { total: number; notEligible: { id: string; title: string; issue: string; issues: string[] }[] }) {
+  const cards: any[] = [];
+  const total = Math.max(m.total, m.notEligible.length);
+  const notAdv = m.notEligible.filter((p) => p.issues.length > 0 && p.issues.every((i) => NOT_ADVERTISED.test(i)));
+  const bad = m.notEligible.filter((p) => !notAdv.includes(p));
+
+  if (notAdv.length) cards.push({
+    fingerprint: 'settings:merchant_coverage', detector: 'merchant_not_advertised', module: 'Feed', prio: notAdv.length / total > 0.2 ? 'middel' : 'laag',
+    title: `${notAdv.length} producten zitten in geen enkele campagne`,
+    why_team: `Deze producten zijn goedgekeurd, maar geen actieve campagne adverteert ze (${Math.round((notAdv.length / total) * 100)}% van de ${total} producten). Dat is geen feedfout. Check of het bewust is: uitverkochte of marge-arme producten mogen eruit, bestsellers niet. Meestal staan ze uitgesloten in een productgroep, in een gepauzeerde campagne of buiten de PMax assetgroepen.`,
+    change_text: `Voorbeelden:\n${notAdv.slice(0, 12).map((p) => `· ${p.title}${p.id ? ` (${p.id})` : ''}`).join('\n')}${notAdv.length > 12 ? `\n· en nog ${notAdv.length - 12}` : ''}`,
+    change: { type: 'merchant_coverage', count: notAdv.length, sample: notAdv.slice(0, 50).map((p) => ({ id: p.id, title: p.title })) },
+    sop_ref: 'Shopping Campaign Health Checklist', impact_value: 0, impact_label: 'Meer producten in beeld', confidence: 'middel'
+  });
+
+  if (bad.length) {
+    const groups = new Map<string, { label: string; fix: string; items: typeof bad }>();
+    for (const p of bad) {
+      const raw = p.issues.find((i) => !NOT_ADVERTISED.test(i)) ?? p.issue;
+      const f = FIXES.find((x) => x.re.test(raw));
+      const key = f ? f.label : raw;
+      const g = groups.get(key) ?? { label: f ? f.label : raw, fix: f ? f.fix : 'Bekijk het product in Merchant Center bij Producten, Diagnose.', items: [] };
+      g.items.push(p); groups.set(key, g);
+    }
+    const share = bad.length / total;
+    const sorted = [...groups.values()].sort((a, b) => b.items.length - a.items.length);
+    cards.push({
+      fingerprint: 'settings:merchant', detector: 'merchant_disapproved', module: 'Feed', prio: share > 0.05 ? 'hoog' : 'middel',
+      title: `${bad.length} producten afgekeurd door Merchant Center (${(share * 100).toFixed(1).replace('.', ',')}% van de catalogus)`,
+      why_team: `PPC OS houdt maximaal 5% afgekeurde producten aan. ${share > 0.05 ? 'Dat zit je nu boven.' : 'Dat zit je nu onder, maar elk afgekeurd product is gemiste omzet.'} Per oorzaak staat hieronder wat je moet doen, met voorbeelden.`,
+      change_text: sorted.map((g) => `${g.items.length}x  ${g.label}\n     Oplossing: ${g.fix}\n     Bijvoorbeeld: ${g.items.slice(0, 3).map((p) => p.title || p.id).join(' · ')}`).join('\n\n'),
+      change: { type: 'merchant', count: bad.length, groups: sorted.map((g) => ({ label: g.label, fix: g.fix, count: g.items.length, sample: g.items.slice(0, 10).map((p) => ({ id: p.id, title: p.title })) })) },
+      sop_ref: 'Merchant Center Reference', impact_value: 0, impact_label: 'Producten weer zichtbaar', confidence: 'hoog'
+    });
+  }
+  return cards;
 }
