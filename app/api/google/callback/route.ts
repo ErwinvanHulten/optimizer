@@ -24,8 +24,8 @@ export async function GET(req: NextRequest) {
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
       code: url.searchParams.get('code') || '',
-      client_id: process.env.GOOGLE_ADS_CLIENT_ID || '',
-      client_secret: process.env.GOOGLE_ADS_CLIENT_SECRET || '',
+      client_id: (process.env.GOOGLE_ADS_CLIENT_ID || '').trim().replace(/^["']|["']$/g, ''),
+      client_secret: (process.env.GOOGLE_ADS_CLIENT_SECRET || '').trim().replace(/^["']|["']$/g, ''),
       redirect_uri: redirectUri(url.origin),
       grant_type: 'authorization_code'
     })

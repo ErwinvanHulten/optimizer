@@ -1,13 +1,20 @@
 import { GoogleAdsApi, enums } from 'google-ads-api';
 import { getRefreshToken, recordAuthError } from './google-connection';
 
-const api = () => new GoogleAdsApi({
-  client_id: process.env.GOOGLE_ADS_CLIENT_ID!,
-  client_secret: process.env.GOOGLE_ADS_CLIENT_SECRET!,
-  developer_token: process.env.GOOGLE_ADS_DEVELOPER_TOKEN!
-});
+// Waarden opschonen: spaties, enters of aanhalingstekens rond een geplakte waarde breken de inlogstap bij Google
+const env = (k: string) => (process.env[k] ?? '').trim().replace(/^["']|["']$/g, '');
 
-const mcc = () => (process.env.GOOGLE_ADS_MCC_ID || '').replace(/\D/g, '');
+const api = () => {
+  const missing = ['GOOGLE_ADS_CLIENT_ID', 'GOOGLE_ADS_CLIENT_SECRET'].filter((k) => !env(k));
+  if (missing.length) throw new Error(`${missing.join(' en ')} ontbreekt in deze Vercel omgeving (${process.env.VERCEL_ENV ?? 'onbekend'}). Check Settings > Environment Variables.`);
+  return new GoogleAdsApi({
+    client_id: env('GOOGLE_ADS_CLIENT_ID'),
+    client_secret: env('GOOGLE_ADS_CLIENT_SECRET'),
+    developer_token: env('GOOGLE_ADS_DEVELOPER_TOKEN') || 'niet-meer-nodig'
+  });
+};
+
+const mcc = () => env('GOOGLE_ADS_MCC_ID').replace(/\D/g, '');
 
 export async function customer(cid: string) {
   return api().Customer({

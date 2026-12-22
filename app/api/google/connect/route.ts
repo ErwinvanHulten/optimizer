@@ -10,7 +10,7 @@ export async function GET(req: NextRequest) {
   if (!p || p.role !== 'admin') return NextResponse.redirect(new URL('/team/instellingen?e=' + encodeURIComponent('Alleen een admin kan Google Ads koppelen.'), req.url));
   const state = randomBytes(24).toString('hex');
   const params = new URLSearchParams({
-    client_id: process.env.GOOGLE_ADS_CLIENT_ID || '',
+    client_id: (process.env.GOOGLE_ADS_CLIENT_ID || '').trim().replace(/^["']|["']$/g, ''),
     redirect_uri: redirectUri(req.nextUrl.origin),
     response_type: 'code',
     scope: `${ADWORDS_SCOPE} openid email`,
