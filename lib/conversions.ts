@@ -58,22 +58,33 @@ export async function getConversionDetails(cid: string): Promise<ConvDetail[]> {
 // Funnel per actieve campagne: klikken en kosten uit de campagnedata, stappen uit de conversiecategorieën
 export async function getFunnel(cid: string, campaigns: { campaign_id: string; name: string; status: string; clicks30: number; cost30: number }[]): Promise<Funnel> {
   const c: any = await customer(cid);
+  // Winkelwagen en checkout: secundair, dus uit alle conversies, per stap de grootste meting (geen dubbele tags optellen).
+  // Aankoop: alleen primaire conversies, zodat de funnel klopt met de conversiecijfers in het overzicht.
   const rows = await c.query(`
-    SELECT campaign.id, campaign.status, segments.conversion_action_category, metrics.all_conversions
+    SELECT campaign.id, campaign.status, segments.conversion_action, segments.conversion_action_category, metrics.all_conversions, metrics.conversions
     FROM campaign
     WHERE segments.date DURING LAST_30_DAYS AND campaign.status = 'ENABLED'
       AND segments.conversion_action_category IN ('ADD_TO_CART', 'BEGIN_CHECKOUT', 'PURCHASE')`);
-  const by = new Map<string, { cart: number; checkout: number; purchase: number }>();
-  const seen = { cart: false, checkout: false, purchase: false };
+  const perAction = new Map<string, Map<string, { cat: string; all: number; prim: number }>>();
   for (const r of rows) {
     const id = String(r.campaign?.id);
+    const act = String(r.segments?.conversion_action);
     const cat = nm(enums.ConversionActionCategory as never, r.segments?.conversion_action_category);
-    const v = Number(r.metrics?.all_conversions ?? 0);
-    const cur = by.get(id) ?? { cart: 0, checkout: 0, purchase: 0 };
-    if (cat === 'ADD_TO_CART') { cur.cart += v; if (v > 0) seen.cart = true; }
-    if (cat === 'BEGIN_CHECKOUT') { cur.checkout += v; if (v > 0) seen.checkout = true; }
-    if (cat === 'PURCHASE') { cur.purchase += v; if (v > 0) seen.purchase = true; }
-    by.set(id, cur);
+    if (!perAction.has(id)) perAction.set(id, new Map());
+    const m = perAction.get(id)!;
+    const cur = m.get(act) ?? { cat, all: 0, prim: 0 };
+    cur.all += Number(r.metrics?.all_conversions ?? 0); cur.prim += Number(r.metrics?.conversions ?? 0);
+    m.set(act, cur);
+  }
+  const by = new Map<string, { cart: number; checkout: number; purchase: number }>();
+  const seen = { cart: false, checkout: false, purchase: false };
+  for (const [id, m] of perAction) {
+    const vals = [...m.values()];
+    const maxAll = (cat: string) => Math.max(0, ...vals.filter((v) => v.cat === cat).map((v) => v.all));
+    const cart = maxAll('ADD_TO_CART'), checkout = maxAll('BEGIN_CHECKOUT');
+    const purchase = vals.filter((v) => v.cat === 'PURCHASE').reduce((t, v) => t + v.prim, 0);
+    if (cart > 0) seen.cart = true; if (checkout > 0) seen.checkout = true; if (purchase > 0) seen.purchase = true;
+    by.set(id, { cart, checkout, purchase });
   }
   const perCampaign = campaigns.filter((x) => x.status === 'ENABLED' && (x.clicks30 > 0 || by.has(x.campaign_id))).map((x) => ({
     id: x.campaign_id, name: x.name, clicks: x.clicks30, cost: x.cost30,

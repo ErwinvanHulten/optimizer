@@ -44,7 +44,7 @@ export const RULES = {
   targetGap: 0.20,                // werkelijk mag 20% van target afwijken
   targetStep: 0.10,               // stappen van 10%
   maxPrimaryConversions: 2,       // twee primaire acties is bewust beleid
-  pacingTolerance: 0.15
+  pacingTolerance: 0.10
 };
 
 const round5 = (n: number) => Math.max(5, Math.round(n / 5) * 5);
@@ -345,13 +345,14 @@ function pacing({ account, mtdCost, today }: DetectorInput): CardDraft[] {
   if (Math.abs(ratio - 1) <= RULES.pacingTolerance) return [];
   const over = ratio > 1;
   return [{
-    fingerprint: `pacing:${today.getFullYear()}-${today.getMonth() + 1}:${over ? 'over' : 'under'}`, detector: 'pacing', module: 'Budget', prio: over ? 'hoog' : 'middel',
+    fingerprint: `pacing:${today.getFullYear()}-${today.getMonth() + 1}-w${Math.ceil(day / 7)}:${over ? 'over' : 'under'}`, detector: 'pacing', module: 'Budget', prio: over ? 'hoog' : 'middel',
     title: over ? `Maandbudget dreigt ${pct(ratio - 1)} te worden overschreden` : `Maandbudget wordt naar verwachting ${pct(1 - ratio)} onderbesteed`,
     why_team: `Uitgegeven deze maand: ${eur(mtdCost)}. Verwachting aan het eind van de maand: ${eur(projected)} tegen een budget van ${eur(account.budget_maand)}. Pas dagbudgetten aan naar ${eur((account.budget_maand - mtdCost) / Math.max(1, daysInMonth - day + 1))} per dag voor de rest van de maand.`,
     title_client: over ? 'Je budget netjes binnen de afspraak houden' : 'Je budget volledig benutten',
     why_client: over ? 'Je advertenties geven deze maand sneller uit dan afgesproken. We remmen iets af zodat je binnen je budget blijft.' : 'Er blijft deze maand budget liggen. We zetten het in waar het het meeste oplevert.',
     change_text: `Resterend per dag: ${eur((account.budget_maand - mtdCost) / Math.max(1, daysInMonth - day + 1))} over ${daysInMonth - day + 1} dagen`,
     change: { type: 'pacing', projected, budget: account.budget_maand },
+    // Doorvoeren past de dagbudgetten aan: maximaal 15% per keer, alleen campagnes buiten de leerfase en zonder wijziging de laatste 7 dagen
     sop_ref: 'Budget Auditor, module Pacing',
     impact_value: 0, impact_label: over ? 'Binnen budget blijven' : 'Budget benutten', confidence: 'hoog'
   }];

@@ -154,15 +154,30 @@ export async function getMonthToDateCost(cid: string): Promise<number> {
 
 export type SearchTermRow = { campaign_id: string; campaign_name: string; term: string; cost: number; clicks: number; conv: number; value: number };
 
+// Zoektermen van alle campagnetypes, ook Performance Max. Het campaign search term rapport bevat PMax met kosten,
+// zolang er geen zoekwoordsegmenten in de query zitten. Valt terug op het oude rapport als het nieuwe niet lukt.
 export async function getSearchTerms(cid: string): Promise<SearchTermRow[]> {
-  const rows = await (await customer(cid)).query(`
-    SELECT campaign.id, campaign.name, search_term_view.search_term,
-      metrics.cost_micros, metrics.clicks, metrics.conversions, metrics.conversions_value
-    FROM search_term_view
-    WHERE segments.date DURING LAST_30_DAYS AND metrics.cost_micros > 0`);
+  const c = await customer(cid);
+  let rows: any[] = [];
+  let field: 'campaign_search_term_view' | 'search_term_view' = 'campaign_search_term_view';
+  try {
+    rows = await c.query(`
+      SELECT campaign.id, campaign.name, campaign_search_term_view.search_term,
+        metrics.cost_micros, metrics.clicks, metrics.conversions, metrics.conversions_value
+      FROM campaign_search_term_view
+      WHERE segments.date DURING LAST_30_DAYS AND metrics.clicks > 0`);
+  } catch {
+    field = 'search_term_view';
+    rows = await c.query(`
+      SELECT campaign.id, campaign.name, search_term_view.search_term,
+        metrics.cost_micros, metrics.clicks, metrics.conversions, metrics.conversions_value
+      FROM search_term_view
+      WHERE segments.date DURING LAST_30_DAYS AND metrics.cost_micros > 0`);
+  }
   const map = new Map<string, SearchTermRow>();
   for (const r of rows) {
-    const term = String(r.search_term_view?.search_term ?? '').toLowerCase().trim();
+    const term = String(r[field]?.search_term ?? '').toLowerCase().trim();
+    if (!term) continue;
     const key = `${r.campaign?.id}|${term}`;
     const cur = map.get(key) ?? { campaign_id: String(r.campaign?.id), campaign_name: String(r.campaign?.name ?? ''), term, cost: 0, clicks: 0, conv: 0, value: 0 };
     cur.cost += micros(r.metrics?.cost_micros);

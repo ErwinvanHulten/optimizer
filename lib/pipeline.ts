@@ -14,6 +14,8 @@ import { measureDue } from './measure';
 import { Progress } from './progress';
 import { getConversionDetails, getFunnel, type Funnel, type ConvDetail } from './conversions';
 import { runConversionChecks, runFunnelChecks } from './detectors/conversions';
+import { getExtra, type ExtraData } from './gads-extra';
+import { runExtraChecks } from './detectors/extra';
 import { STARTER, starterEvidence, earlySignals, type StarterWord } from './negatives';
 
 const eurS = (n: number) => '€ ' + Math.round(n).toLocaleString('nl-NL');
@@ -74,7 +76,7 @@ export async function runAccount(accountId: string, trigger: 'nacht' | 'handmati
       prog.track(getSearchTerms(cid), 'zoektermen', (r) => `${nl(r.length)} zoektermen doorzocht`),
       getNegativesAndKeywords(cid), getConversionActions(cid), getMonthToDateCost(cid),
       prog.track(getSettings(cid, brandTerms), 'instellingen', (r) => `Instellingen gecontroleerd${r.errors.length ? `, ${r.errors.length} check(s) overgeslagen` : ''}`),
-      prog.track(getConversionDetails(cid).catch(() => null as ConvDetail[] | null), 'conversies', (r) => r ? `${r.length} conversieacties geverifieerd` : 'Conversiedetails niet beschikbaar'),
+      prog.track(getConversionDetails(cid).catch(() => null as ConvDetail[] | null), 'conversies', (r) => r ? `${r.length} conversieacties geverifieerd` : 'Conversiedetails ophalen…'),
       loadLibrary(),
       sb.from('ngram_decisions').select('ngram,decision').eq('account_id', acc.id).then((r) => r.data ?? [])
     ]);
@@ -88,6 +90,13 @@ export async function runAccount(accountId: string, trigger: 'nacht' | 'handmati
           : 'Funnel niet volledig te meten: winkelwagen of checkout ontbreekt');
       } catch { await prog.set('funnel', 'Funnel kon niet worden opgehaald', 'fout'); }
     } else await prog.set('funnel', 'Funnel: niet van toepassing bij leadgen', 'overgeslagen');
+
+    // Zoekwoorden, producten, uitsluitingen en lijstkoppelingen
+    let extra: ExtraData | null = null;
+    try {
+      extra = await getExtra(cid, rows.some((c) => c.status === 'ENABLED' && ['SHOPPING', 'PERFORMANCE_MAX'].includes(String(c.channel))));
+      await prog.set('zoekwoorden', `${nl(extra.activeKeywords?.length ?? 0)} zoekwoorden, ${nl(extra.products?.length ?? 0)} producten en ${nl((extra.negCampaign?.length ?? 0) + (extra.negShared?.length ?? 0))} uitsluitingen gecontroleerd`);
+    } catch { await prog.set('zoekwoorden', 'Zoekwoorden en uitsluitingen konden niet worden opgehaald', 'fout'); }
 
     // Startlijst irrelevante woorden en vroeg signaal, getoetst aan de eigen data
     const decided = new Set(decisions.map((d: any) => String(d.ngram)));
@@ -147,14 +156,22 @@ export async function runAccount(accountId: string, trigger: 'nacht' | 'handmati
       ...runDetectors({ account, campaigns, daily, searchTerms, negatives: negKw.negatives, keywords: negKw.keywords, conversions, mtdCost, today, dates, brandTerms, keepNgrams }),
       ...runSettingsChecks({ account, campaigns, s: settings, brandTerms, negatives: negKw.negatives, keywords: negKw.keywords, learningDays }),
       ...(convDetails ? runConversionChecks(model, convDetails) : []),
-      ...runFunnelChecks(model, funnel)
+      ...runFunnelChecks(model, funnel),
+      ...(extra ? runExtraChecks(extra, {
+        model, brandTerms,
+        campaigns: rows.map((c) => ({ campaign_id: c.campaign_id, name: c.name, channel: String(c.channel), status: String(c.status), conv30: c.conv30, cost30: c.cost30, value30: c.value30 })),
+        aov: (() => { const cv = rows.reduce((t, c) => t + c.conv30, 0); return cv ? rows.reduce((t, c) => t + c.value30, 0) / cv : 0; })(),
+        targetCpa: acc.target_cpa != null ? Number(acc.target_cpa) : null,
+        breakEven: acc.marge ? 1 / Number(acc.marge) : null
+      }) : [])
     ].map((d) => ({ ...d, sop_url: d.sop_url ?? methodiekFor(d.detector)?.url ?? null }));
 
     // Labels aanvullen met wat er gevonden is
     const nConv = drafts.filter((d) => d.detector === 'primary_conversions').length;
     const nSet = drafts.filter((d) => d.fingerprint.startsWith('settings:')).length;
     prog.set('instellingen', `17 instellingen gecontroleerd${nSet ? `, ${nSet} ${nSet === 1 ? 'afwijking' : 'afwijkingen'}` : ', alles in orde'}${settings.errors.length ? ` (${settings.errors.length} overgeslagen)` : ''}`);
-    if (convDetails) prog.set('conversies', `${convDetails.length} conversieacties geverifieerd${nConv ? `, ${nConv} ${nConv === 1 ? 'aandachtspunt' : 'aandachtspunten'}` : ', sturing klopt'}`);
+    if (!convDetails) prog.set('conversies', 'Conversiedetails konden niet worden opgehaald', 'fout');
+    else prog.set('conversies', `${convDetails.length} conversieacties geverifieerd${nConv ? `, ${nConv} ${nConv === 1 ? 'aandachtspunt' : 'aandachtspunten'}` : ', sturing klopt'}`);
 
     // Data gedreven waarschuwingen per kaart
     const statMap = new Map(campaigns.map((c) => [c.campaign_id, { campaign_id: c.campaign_id, name: c.name, bidding_status: statusById.get(c.campaign_id) ?? null, conv30: c.conv30 }]));

@@ -10,6 +10,7 @@ export const STEPS: { key: string; label: string }[] = [
   { key: 'instellingen', label: 'Instellingen controleren' },
   { key: 'conversies', label: 'Conversies verifiëren' },
   { key: 'funnel', label: 'Funnel doorrekenen' },
+  { key: 'zoekwoorden', label: 'Zoekwoorden, producten en uitsluitingen controleren' },
   { key: 'kansen', label: 'Kansen bepalen' }
 ];
 

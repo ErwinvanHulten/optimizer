@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { supabaseBrowser } from '@/lib/supabase/browser';
 import { useTransition } from 'react';
-import { pulseNowInline } from './team/actions';
+import { pulseNowInline, setStopInline } from './team/actions';
 
 export type FeedEvent = { id: number; account_id: string; kind: string; title: string; detail: string | null; amount: number | null; created_at: string; meta?: any };
 
@@ -26,7 +26,7 @@ function ago(iso: string, now: number) {
   return new Date(iso).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' }) + ' ' + new Date(iso).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' });
 }
 
-export function LiveFeed({ initial, accountId, names, hideChecks = false, max = 12 }: { initial: FeedEvent[]; accountId?: string; names?: Record<string, string>; hideChecks?: boolean; max?: number }) {
+export function LiveFeed({ initial, accountId, names, hideChecks = false, max = 12, kinds, title = 'Live activiteit' }: { initial: FeedEvent[]; accountId?: string; names?: Record<string, string>; hideChecks?: boolean; max?: number; kinds?: string[]; title?: string }) {
   const [items, setItems] = useState<FeedEvent[]>(initial);
   const [freshIds, setFreshIds] = useState<Set<number>>(new Set());
   const [now, setNow] = useState(Date.now());
@@ -39,18 +39,19 @@ export function LiveFeed({ initial, accountId, names, hideChecks = false, max = 
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'events', ...(accountId ? { filter: `account_id=eq.${accountId}` } : {}) }, (p: { new: FeedEvent }) => {
         const e = p.new;
         if (hideChecks && e.kind === 'check') return;
+        if (kinds && !kinds.includes(e.kind)) return;
         setItems((cur) => [e, ...cur.filter((x) => x.id !== e.id)].slice(0, max));
         setFreshIds((cur) => new Set(cur).add(e.id));
         setTimeout(() => setFreshIds((cur) => { const n = new Set(cur); n.delete(e.id); return n; }), 4000);
       })
       .subscribe((status: string) => setConnected(status === 'SUBSCRIBED'));
     return () => { clearInterval(t); sb.removeChannel(ch); };
-  }, [accountId, hideChecks, max]);
+  }, [accountId, hideChecks, max, kinds?.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="feed card">
       <div className="row between" style={{ marginBottom: 6 }}>
-        <h2 style={{ fontSize: 18 }}>Live activiteit</h2>
+        <h2 style={{ fontSize: 18 }}>{title}</h2>
         <span className={`live-tag ${connected ? 'on' : ''}`}><span className="dot" />{connected ? 'live' : 'verbinden'}</span>
       </div>
       {items.length === 0 && <p className="small" style={{ margin: '8px 0' }}>Nog geen activiteit. Na de eerste analyse of uurcheck verschijnt hier alles wat de Optimizer doet.</p>}
@@ -228,6 +229,21 @@ export function AnalysisRun({ accountId, initial, history }: { accountId: string
           </ul>
         </details>
       )}
+    </div>
+  );
+}
+
+export function StopSwitch({ on }: { on: boolean }) {
+  const [state, setState] = useState(on);
+  const [pending, start] = useTransition();
+  const [msg, setMsg] = useState<string | null>(null);
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-end' }}>
+      <button className={`btn ${state ? 'navy' : ''}`} disabled={pending} style={state ? {} : { background: 'var(--red)', color: '#fff' }}
+        onClick={() => { const next = !state; if (next && !confirm('Alle automatisering over alle klanten stoppen?')) return; setState(next); start(async () => { const r = await setStopInline(next); setMsg(r.message); if (!r.ok) setState(!next); }); }}>
+        {pending ? 'Bezig…' : state ? 'Automatisering weer aanzetten' : 'Noodstop: alles stoppen'}
+      </button>
+      {msg && <span className="small">{msg}</span>}
     </div>
   );
 }

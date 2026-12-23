@@ -1,12 +1,12 @@
 // Automatisch doorvoeren en doorvoeren na akkoord, met veiligheidsregels en logboek.
 import { supabaseAdmin } from './supabase/admin';
-import { ACTION_INFO, actionKeyFor, orderCards, type ActionKey } from './methodiek';
+import { ACTION_INFO, actionKeyFor, orderCards, autoOn, type ActionKey } from './methodiek';
 import { executeSafely, revert, type Undo } from './mutations';
 import { errorText } from './gads';
 import { logEvent } from './events';
 
 export const MAX_AUTO_PER_NIGHT = 5;
-const BID_BUDGET: ActionKey[] = ['budget_shift', 'troas', 'tcpa', 'geo'];
+const BID_BUDGET: ActionKey[] = ['budget_shift', 'troas', 'tcpa', 'geo', 'pacing'];
 
 const parseBrand = (s: string | null | undefined) => String(s ?? '').split(/[,\n;]/).map((t) => t.trim().toLowerCase()).filter((t) => t.length >= 2);
 
@@ -51,6 +51,17 @@ export async function applyChange(card: CardLike, key: ActionKey, source: 'auto'
     const block = await safetyBlock(acc.id, key, card);
     if (block) throw new Error(`Niet doorgevoerd: ${block}`);
   }
+  // Pacing: maandbudget meegeven en campagnes overslaan die leren of de laatste 7 dagen al zijn aangepast
+  if (key === 'pacing') {
+    const { data: a2 } = await sb.from('accounts').select('budget_maand').eq('id', acc.id).single();
+    const since = new Date(Date.now() - 7 * 86400000).toISOString();
+    const { data: recent } = await sb.from('changelog').select('details,baseline').eq('account_id', acc.id).gte('applied_at', since).is('reverted_at', null).in('action_type', ['budget_shift', 'troas', 'tcpa', 'pacing', 'geo']);
+    const { data: learn } = await sb.from('campaign_stats').select('campaign_id,bidding_status').eq('account_id', acc.id);
+    const skip = new Set<string>();
+    (recent ?? []).forEach((r: any) => [...(r.details?.ids ?? []), r.baseline?.campaign_id].filter(Boolean).forEach((id: string) => skip.add(String(id))));
+    (learn ?? []).forEach((l) => { if (String(l.bidding_status ?? '').includes('LEARNING')) skip.add(String(l.campaign_id)); });
+    card = { ...card, change: { ...(card.change ?? {}), budget: a2?.budget_maand, skip: [...skip] } };
+  }
   const baseline = await baselineFor(acc.id, card.campaign_id);
   const result = await executeSafely(key, acc.customer_id, { ...card, id: card.id ?? 'handmatig' }, parseBrand(acc.brand_terms));
   const now = new Date().toISOString();
@@ -67,6 +78,14 @@ export async function applyChange(card: CardLike, key: ActionKey, source: 'auto'
     amount: blocked || undefined, meta: { action: key, card: card.id }
   });
   return result;
+}
+
+// Noodstop over alle klanten
+export async function globalStop() {
+  try {
+    const { data } = await supabaseAdmin().from('app_settings').select('value').eq('key', 'automation_stop').maybeSingle();
+    return data?.value === true;
+  } catch { return false; }
 }
 
 // Eén kaart doorvoeren. source: 'auto' (nachtrun) of 'app' (knop Doorvoeren). change: optioneel een aangepaste selectie
@@ -97,14 +116,21 @@ export async function runAutomations(accountId: string) {
   const sb = supabaseAdmin();
   const { data: acc } = await sb.from('accounts').select('id,automation_enabled').eq('id', accountId).single();
   if (!acc?.automation_enabled) return { applied: 0 };
+  if (await globalStop()) return { applied: 0, errors: ['Noodstop staat aan'] };
   const { data: prefs } = await sb.from('account_automation').select('action_key,enabled').eq('account_id', accountId);
-  const disabled = new Set((prefs ?? []).filter((p) => !p.enabled).map((p) => p.action_key));
   const { data: cards } = await sb.from('action_cards').select('*').eq('account_id', accountId).eq('status', 'open');
+  const { data: stats } = await sb.from('campaign_stats').select('campaign_id,conv30').eq('account_id', accountId);
+  const conv30 = new Map((stats ?? []).map((s) => [String(s.campaign_id), Number(s.conv30) || 0]));
+  const targetsAuto = autoOn('targets', prefs);
   let applied = 0; const errors: string[] = [];
   for (const card of orderCards(cards ?? [])) {
     if (applied >= MAX_AUTO_PER_NIGHT) break;
     const key = actionKeyFor(card);
-    if (!key || ACTION_INFO[key].tier !== 'auto' || disabled.has(key)) continue;
+    if (!key) continue;
+    // Targets: alleen met opt-in, bij 30+ conversies in 30 dagen. Leerfase en wijzigingen binnen 14 dagen blokkeert safetyBlock.
+    const isTarget = key === 'troas' || key === 'tcpa';
+    if (isTarget) { if (!targetsAuto || (conv30.get(String(card.campaign_id)) ?? 0) < 30) continue; }
+    else if (ACTION_INFO[key].tier !== 'auto' || !autoOn(key, prefs)) continue;
     try { await applyCard(card.id, 'auto', null); applied++; }
     catch (e) {
       const msg = errorText(e);

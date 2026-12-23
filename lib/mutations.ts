@@ -11,7 +11,9 @@ export type Undo =
   | { kind: 'adgroup_update'; items: Record<string, unknown>[] }
   | { kind: 'budget_update'; items: Record<string, unknown>[] }
   | { kind: 'conversion_update'; items: Record<string, unknown>[] }
-  | { kind: 'remove'; customerNegatives?: string[]; sharedCriteria?: string[]; campaignSharedSets?: string[] };
+  | { kind: 'remove'; customerNegatives?: string[]; sharedCriteria?: string[]; campaignSharedSets?: string[]; adGroupCriteria?: string[] }
+  | { kind: 'criterion_update'; items: Record<string, unknown>[] }
+  | { kind: 'recreate'; campaignNegatives: { campaign: string; text: string; match: string }[]; sharedCriteria: { set: string; text: string; match: string }[] };
 
 const name = (e: Record<string | number, string | number>, v: unknown) => (typeof v === 'number' ? String(e[v] ?? v) : String(v ?? ''));
 const rnCampaign = (cid: string, id: string) => `customers/${cid}/campaigns/${id}`;
@@ -36,7 +38,7 @@ async function negativeList(c: any, cid: string, dry: boolean, listName: string,
   if (!setRn) {
     if (dry) {
       await c.sharedSets.create([{ name: listName, type: enums.SharedSetType.NEGATIVE_KEYWORDS }], opts(true));
-      return { added: terms, attached: campaignIds, created: true, criteria: [], links: [] };
+      return { added: terms, attached: campaignIds, created: true, criteria: [] as string[], links: [] as string[], critMap: {} as Record<string, string>, setRn: '', listName };
     }
     const res = await c.sharedSets.create([{ name: listName, type: enums.SharedSetType.NEGATIVE_KEYWORDS }]);
     setRn = okNames(res)[0];
@@ -45,9 +47,11 @@ async function negativeList(c: any, cid: string, dry: boolean, listName: string,
   const have = new Set(existing.map((r: any) => String(r.shared_criterion?.keyword?.text ?? '').toLowerCase()));
   const toAdd = [...new Set(terms.map((t) => t.toLowerCase()))].filter((t) => !have.has(t));
   let criteria: string[] = [];
+  const critMap: Record<string, string> = {};
   if (toAdd.length) {
     const res = await c.sharedCriteria.create(toAdd.map((t) => ({ shared_set: setRn, keyword: { text: t, match_type: enums.KeywordMatchType[match] } })), opts(dry));
     criteria = okNames(res);
+    toAdd.forEach((t, i) => { if (criteria[i]) critMap[t] = criteria[i]; });
   }
   const linked = await c.query(`SELECT campaign.id FROM campaign_shared_set WHERE shared_set.resource_name = '${setRn}' AND campaign_shared_set.status = 'ENABLED'`);
   const linkedIds = new Set(linked.map((r: any) => String(r.campaign.id)));
@@ -57,7 +61,7 @@ async function negativeList(c: any, cid: string, dry: boolean, listName: string,
     const res = await c.campaignSharedSets.create(toLink.map((id) => ({ campaign: rnCampaign(cid, id), shared_set: setRn })), { validate_only: dry, partial_failure: true });
     links = okNames(res);
   }
-  return { added: toAdd, attached: toLink, created: false, criteria, links };
+  return { added: toAdd, attached: toLink, created: false, criteria, links, critMap, setRn, listName };
 }
 
 export async function execute(key: ActionKey, cid: string, card: Card, dry: boolean, brandTerms: string[] = []): Promise<ExecResult> {
@@ -128,7 +132,8 @@ export async function execute(key: ActionKey, cid: string, card: Card, dry: bool
       const r = await negativeList(c, cid, dry, 'Niet converterend (N-gram)', grams, 'PHRASE', camps.map((x: any) => x.id));
       return {
         description: `${r.added.length} woordcombinaties toegevoegd aan "Niet converterend (N-gram)"${r.attached.length ? `, lijst gekoppeld aan ${r.links.length || r.attached.length} campagnes` : ''}`,
-        undo: { kind: 'remove', sharedCriteria: r.criteria, campaignSharedSets: r.links }, details: { added: r.added }
+        undo: { kind: 'remove', sharedCriteria: r.criteria, campaignSharedSets: r.links },
+        details: { added: r.added, list: r.listName, criteria: r.critMap, costs: Object.fromEntries((card.change?.ngrams ?? []).map((g: any) => [String(g.ngram).toLowerCase(), Number(g.cost) || 0])) }
       };
     }
 
@@ -142,7 +147,7 @@ export async function execute(key: ActionKey, cid: string, card: Card, dry: bool
       const camps = (await enabledCampaigns(c, ['SEARCH'])).filter((x: any) => !brandCampaigns.has(x.id));
       if (!camps.length) return { description: 'Geen niet merk zoekcampagnes gevonden', undo: null };
       const r = await negativeList(c, cid, dry, 'Merk uitsluitingen', brandTerms, 'BROAD', camps.map((x: any) => x.id));
-      return { description: `Merk uitsluitingen (${brandTerms.join(', ')}) gekoppeld aan ${r.links.length || r.attached.length} niet merk campagnes`, undo: { kind: 'remove', sharedCriteria: r.criteria, campaignSharedSets: r.links } };
+      return { description: `Merk uitsluitingen (${brandTerms.join(', ')}) gekoppeld aan ${r.links.length || r.attached.length} niet merk campagnes`, undo: { kind: 'remove', sharedCriteria: r.criteria, campaignSharedSets: r.links }, details: { added: r.added, list: r.listName, criteria: r.critMap } };
     }
 
     case 'irrelevant': {
@@ -157,7 +162,82 @@ export async function execute(key: ActionKey, cid: string, card: Card, dry: bool
       const links = [...(r1?.links ?? []), ...(r2?.links ?? [])];
       return {
         description: `${added.length} irrelevante woorden toegevoegd aan de lijst "Irrelevant"${links.length ? `, lijst gekoppeld aan ${links.length} campagnes` : ''}`,
-        undo: { kind: 'remove', sharedCriteria: [...(r1?.criteria ?? []), ...(r2?.criteria ?? [])], campaignSharedSets: links }, details: { added }
+        undo: { kind: 'remove', sharedCriteria: [...(r1?.criteria ?? []), ...(r2?.criteria ?? [])], campaignSharedSets: links },
+        details: { added, list: 'Irrelevant', criteria: { ...(r1?.critMap ?? {}), ...(r2?.critMap ?? {}) }, costs: card.change?.costs ?? {} }
+      };
+    }
+
+    case 'link_lists': {
+      const links: { setRn: string; list: string; campaignIds: string[] }[] = card.change?.links ?? [];
+      const ops = links.flatMap((l) => l.campaignIds.map((id) => ({ campaign: rnCampaign(cid, id), shared_set: l.setRn })));
+      if (!ops.length) return { description: 'Alle lijsten waren al gekoppeld', undo: null };
+      const res = await c.campaignSharedSets.create(ops, { validate_only: dry, partial_failure: true });
+      const made = okNames(res);
+      return { description: `${made.length || ops.length} lijstkoppelingen toegevoegd (${links.map((l) => `"${l.list}" aan ${l.campaignIds.length}`).join(', ')})`, undo: { kind: 'remove', campaignSharedSets: made } };
+    }
+
+    case 'pacing': {
+      // Dagbudgetten richting het maandbudget. Dode zone 10%, maximaal 15% per keer, campagnes die leren of recent zijn aangepast blijven buiten schot.
+      const budget = Number(card.change?.budget) || 0;
+      if (!budget) throw new Error('Geen maandbudget ingesteld bij de doelstelling');
+      const skip = new Set<string>((card.change?.skip ?? []).map(String));
+      const today = new Date();
+      const daysInMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+      const daysLeft = daysInMonth - today.getDate() + 1;
+      const mtdRows = await c.query(`SELECT metrics.cost_micros FROM customer WHERE segments.date DURING THIS_MONTH`);
+      const mtd = mtdRows.reduce((t: number, r: any) => t + (Number(r.metrics?.cost_micros) || 0) / 1e6, 0);
+      const needed = Math.max(0, (budget - mtd) / daysLeft);
+      const rows = await c.query(`
+        SELECT campaign.id, campaign.name, campaign_budget.resource_name, campaign_budget.amount_micros, campaign_budget.explicitly_shared
+        FROM campaign WHERE campaign.status = 'ENABLED'`);
+      const seen = new Set<string>(); let current = 0;
+      const own: { id: string; name: string; rn: string; amount: number }[] = [];
+      for (const r of rows) {
+        const rn = String(r.campaign_budget.resource_name);
+        if (seen.has(rn)) continue; seen.add(rn);
+        const amount = Number(r.campaign_budget.amount_micros) / 1e6;
+        current += amount;
+        if (!r.campaign_budget.explicitly_shared && !skip.has(String(r.campaign.id))) own.push({ id: String(r.campaign.id), name: String(r.campaign.name), rn, amount });
+      }
+      if (!current) throw new Error('Geen actieve campagnebudgetten gevonden');
+      const ratio = needed / current;
+      if (Math.abs(ratio - 1) <= 0.1) return { description: `Pacing binnen marge: ${Math.round(needed)} euro per dag nodig, ${Math.round(current)} ingesteld`, undo: null };
+      const factor = Math.min(1.15, Math.max(0.85, ratio));
+      if (!own.length) throw new Error('Alle campagnes leren, zijn recent aangepast of hebben een gedeeld budget');
+      const round = (n: number) => Math.max(1, Math.round(n * 100) / 100);
+      await c.campaignBudgets.update(own.map((b) => ({ resource_name: b.rn, amount_micros: Math.round(round(b.amount * factor) * 1e6) })), opts(dry));
+      return {
+        description: `Dagbudgetten ${factor > 1 ? 'verhoogd' : 'verlaagd'} met ${Math.round(Math.abs(factor - 1) * 100)}% op ${own.length} campagnes (${Math.round(mtd)} van ${Math.round(budget)} euro besteed, nog ${daysLeft} dagen)`,
+        undo: { kind: 'budget_update', items: own.map((b) => ({ resource_name: b.rn, amount_micros: Math.round(b.amount * 1e6) })) },
+        details: { ids: own.map((b) => b.id), factor, needed: Math.round(needed), current: Math.round(current) }
+      };
+    }
+
+    case 'add_keywords': {
+      const terms: { term: string; adGroupRn: string }[] = card.change?.terms ?? [];
+      if (!terms.length) throw new Error('Geen zoektermen gekozen');
+      const res = await c.adGroupCriteria.create(terms.map((t) => ({ ad_group: t.adGroupRn, status: enums.AdGroupCriterionStatus.ENABLED, keyword: { text: t.term, match_type: enums.KeywordMatchType.EXACT } })), { validate_only: dry, partial_failure: true });
+      const made = okNames(res);
+      return { description: `${made.length || terms.length} converterende zoektermen toegevoegd als exact zoekwoord`, undo: { kind: 'remove', adGroupCriteria: made }, details: { added: terms.map((t) => t.term) } };
+    }
+
+    case 'pause_keywords': {
+      const kws: { rn: string; text: string }[] = card.change?.keywords ?? [];
+      if (!kws.length) throw new Error('Geen zoekwoorden gekozen');
+      await c.adGroupCriteria.update(kws.map((k) => ({ resource_name: k.rn, status: enums.AdGroupCriterionStatus.PAUSED })), opts(dry));
+      return { description: `${kws.length} zoekwoorden zonder conversie gepauzeerd`, undo: { kind: 'criterion_update', items: kws.map((k) => ({ resource_name: k.rn, status: enums.AdGroupCriterionStatus.ENABLED })) }, details: { paused: kws.map((k) => k.text) } };
+    }
+
+    case 'remove_conflicts': {
+      const items: { kind: string; rn: string; campaignRn?: string; setRn?: string; text: string; match: string }[] = card.change?.items ?? [];
+      if (!items.length) throw new Error('Geen conflicten gekozen');
+      const camp = items.filter((i) => i.kind === 'campaign'), shared = items.filter((i) => i.kind === 'shared');
+      if (camp.length) await c.campaignCriteria.remove(camp.map((i) => i.rn), opts(dry));
+      if (shared.length) await c.sharedCriteria.remove(shared.map((i) => i.rn), opts(dry));
+      return {
+        description: `${items.length} blokkerende uitsluiting${items.length === 1 ? '' : 'en'} weggehaald (${items.map((i) => `"${i.text}"`).slice(0, 5).join(', ')}${items.length > 5 ? ', …' : ''})`,
+        undo: { kind: 'recreate', campaignNegatives: camp.map((i) => ({ campaign: i.campaignRn!, text: i.text, match: i.match })), sharedCriteria: shared.map((i) => ({ set: i.setRn!, text: i.text, match: i.match })) },
+        details: { removed: items.map((i) => i.text) }
       };
     }
 
@@ -232,17 +312,23 @@ export async function revert(cid: string, undo: Undo) {
     case 'adgroup_update': await c.adGroups.update(undo.items); break;
     case 'budget_update': await c.campaignBudgets.update(undo.items); break;
     case 'conversion_update': await c.conversionActions.update(undo.items); break;
+    case 'criterion_update': await c.adGroupCriteria.update(undo.items); break;
+    case 'recreate':
+      if (undo.campaignNegatives.length) await c.campaignCriteria.create(undo.campaignNegatives.map((n) => ({ campaign: n.campaign, negative: true, keyword: { text: n.text, match_type: (enums.KeywordMatchType as any)[n.match] } })));
+      if (undo.sharedCriteria.length) await c.sharedCriteria.create(undo.sharedCriteria.map((n) => ({ shared_set: n.set, keyword: { text: n.text, match_type: (enums.KeywordMatchType as any)[n.match] } })));
+      break;
     case 'remove':
       if (undo.campaignSharedSets?.length) await c.campaignSharedSets.remove(undo.campaignSharedSets);
       if (undo.sharedCriteria?.length) await c.sharedCriteria.remove(undo.sharedCriteria);
       if (undo.customerNegatives?.length) await c.customerNegativeCriteria.remove(undo.customerNegatives);
+      if (undo.adGroupCriteria?.length) await c.adGroupCriteria.remove(undo.adGroupCriteria);
       break;
   }
 }
 
 // Doorvoeren. Een mutatie zonder partial_failure is bij Google atomair: alles of niets.
 // Een proefrun voegt daarom alleen iets toe bij bod, budget en conversies, waar we vooraf willen weten of Google de waarde accepteert.
-const DRY_RUN: ActionKey[] = ['budget_shift', 'troas', 'tcpa', 'conversions'];
+const DRY_RUN: ActionKey[] = ['budget_shift', 'troas', 'tcpa', 'conversions', 'pacing', 'remove_conflicts'];
 export async function executeSafely(key: ActionKey, cid: string, card: Card, brandTerms: string[] = []) {
   if (DRY_RUN.includes(key)) await execute(key, cid, card, true, brandTerms);
   return execute(key, cid, card, false, brandTerms);

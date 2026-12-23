@@ -20,6 +20,22 @@ export const METHODIEK: Record<string, Methodiek> = {
     kern: 'Afgekeurde producten doen niet mee in Shopping en PMax.',
     stappen: ['Merchant Center > Diagnose > Problemen met items: download het rapport.', 'Ontbrekende GTIN: aanvullen vanuit verpakking of fabrikant. Alleen bij maatwerk producten identifier_exists op false.', 'Prijs of voorraad wijkt af: feed vaker laten ophalen en automatische itemupdates aanzetten.', 'Los het op in de bron of via een aanvullende feed (Channable), niet met losse handmatige aanpassingen.'] },
 
+  lists_unlinked: { groep: 1, sop: 'SOP Build Search Campaign Structure', url: `${B}/sops/sop-build-search-campaign-structure`,
+    kern: 'Gedeelde uitsluitingslijsten werken alleen voor campagnes die eraan gekoppeld zijn.',
+    stappen: ['Koppel Irrelevant en N-gram aan alle zoek, Shopping en PMax campagnes.', 'Koppel de merklijst alleen aan niet merk zoekcampagnes, nooit aan de merkcampagne.', 'Check bij elke nieuwe campagne of de koppelingen er direct op staan.'] },
+  keyword_pause: { groep: 2, sop: 'Keyword Performance Analysis Mental Model', url: `${B}/mental-models/keyword-performance-analysis-mental-model`,
+    kern: 'Pas na 100 klikken en 2x de target CPA zonder conversie is een zoekwoord echt mislukt. Daarvoor is het ruis.',
+    stappen: ['Kijk naar de kwaliteitsscore: onder 5 eerst advertentie en landingspagina verbeteren.', 'Bekijk de zoektermen achter het zoekwoord: is de intentie wel koopintentie?', 'Is er geen verbeterpad, pauzeer het zoekwoord en laat het budget naar zoekwoorden die wel converteren.'] },
+  term_promote: { groep: 2, sop: 'SOP Analyze Search Term Reports', url: `${B}/sops/sop-analyze-search-term-reports`,
+    kern: 'Zoektermen die bewezen converteren, horen als exact zoekwoord in het account.',
+    stappen: ['Voeg de term toe als exact zoekwoord in de advertentiegroep waar hij al converteerde.', 'Check of de advertentietekst en landingspagina aansluiten bij de term.', 'Zet de term niet als uitsluiting in PMax: exact in Search heeft al voorrang.'] },
+  negative_conflict: { groep: 2, sop: 'Negative Keyword Reference', url: `${B}/references/negative-keyword-reference`,
+    kern: 'Een uitsluiting die een eigen zoekwoord raakt, zet dat zoekwoord stil zonder dat iemand het ziet.',
+    stappen: ['Bepaal per conflict wat zwaarder weegt: het zoekwoord of de uitsluiting.', 'Maak een te brede uitsluiting specifieker (woordgroep of exact) in plaats van hem weg te halen.', 'Let op bij gedeelde lijsten: weghalen geldt voor alle gekoppelde campagnes.'] },
+  product_waste: { groep: 2, sop: 'Shopping Campaign Health Checklist', url: `${B}/checklists/shopping-campaign-health-checklist`,
+    kern: 'Een paar producten kunnen het grootste deel van de verspilling in Shopping en PMax veroorzaken.',
+    stappen: ['Maak in Channable een regel die deze producten een custom label geeft, bijvoorbeeld "geen rendement".', 'Sluit dat label uit in Shopping en in de listing groups van PMax, of zet ze in een aparte campagne met een hoger target.', 'Kijk na 30 dagen opnieuw: producten die gaan verkopen, haal je terug.'] },
+
   merchant_not_advertised: { groep: 2, sop: 'Shopping Campaign Health Checklist', url: `${B}/checklists/shopping-campaign-health-checklist`,
     kern: 'Een goedgekeurd product dat in geen campagne zit, levert niets op. Soms bewust, vaak per ongeluk.',
     stappen: ['Download de lijst met producten en leg hem naast je bestsellers en voorraad.', 'Bewust uitgesloten (uitverkocht, lage marge)? Dan is er niets aan de hand.', 'Niet bewust: kijk in Shopping naar uitgesloten productgroepen en in PMax naar de listing groups per assetgroep.', 'Werk met custom labels in de feed, zodat nieuwe producten automatisch in de juiste campagne vallen.'] },
@@ -92,7 +108,8 @@ export const methodiekFor = (detector: string): Methodiek | undefined => METHODI
 
 // Welke kaarten de app zelf kan doorvoeren, en op welk niveau
 export type ActionKey = 'apps' | 'display_off' | 'ngram' | 'brand_negatives' | 'geo' | 'pmax_automation' | 'rotation'
-  | 'budget_shift' | 'troas' | 'tcpa' | 'partners_off' | 'conversions' | 'irrelevant';
+  | 'budget_shift' | 'troas' | 'tcpa' | 'partners_off' | 'conversions' | 'irrelevant'
+  | 'link_lists' | 'pacing' | 'add_keywords' | 'pause_keywords' | 'remove_conflicts';
 
 export const ACTION_INFO: Record<ActionKey, { label: string; tier: Tier }> = {
   apps: { label: 'Mobiele apps uitsluiten', tier: 'auto' },
@@ -107,8 +124,20 @@ export const ACTION_INFO: Record<ActionKey, { label: string; tier: Tier }> = {
   tcpa: { label: 'tCPA aanpassen', tier: 'akkoord' },
   partners_off: { label: 'Zoekpartners uit', tier: 'akkoord' },
   conversions: { label: 'Conversieactie naar secundair', tier: 'akkoord' },
-  irrelevant: { label: 'Irrelevante woorden uitsluiten', tier: 'akkoord' }
+  irrelevant: { label: 'Irrelevante woorden uitsluiten', tier: 'akkoord' },
+  link_lists: { label: 'Uitsluitingslijsten koppelen aan nieuwe campagnes', tier: 'auto' },
+  pacing: { label: 'Budget pacing richting maandbudget', tier: 'auto' },
+  add_keywords: { label: 'Converterende zoektermen als zoekwoord', tier: 'akkoord' },
+  pause_keywords: { label: 'Zoekwoorden zonder conversie pauzeren', tier: 'akkoord' },
+  remove_conflicts: { label: 'Blokkerende uitsluitingen weghalen', tier: 'akkoord' }
 };
+
+// Regels die alleen draaien als ze per klant expliciet zijn aangezet (standaard uit)
+export const OPT_IN: string[] = ['pacing', 'targets'];
+export function autoOn(key: string, prefs: { action_key: string; enabled: boolean }[] | null | undefined) {
+  const row = (prefs ?? []).find((p) => p.action_key === key);
+  return OPT_IN.includes(key) ? !!row?.enabled : row ? row.enabled : true;
+}
 
 export function actionKeyFor(card: { detector: string; fingerprint: string; change?: any }): ActionKey | null {
   switch (card.detector) {
@@ -123,6 +152,11 @@ export function actionKeyFor(card: { detector: string; fingerprint: string; chan
     case 'target_gap': return card.change?.type === 'tcpa' ? 'tcpa' : 'troas';
     case 'search_partners': return 'partners_off';
     case 'primary_conversions': return (card.change?.suspects?.length ?? 0) > 0 ? 'conversions' : null;
+    case 'lists_unlinked': return 'link_lists';
+    case 'pacing': return 'pacing';
+    case 'term_promote': return 'add_keywords';
+    case 'keyword_pause': return 'pause_keywords';
+    case 'negative_conflict': return 'remove_conflicts';
     default: return null;
   }
 }

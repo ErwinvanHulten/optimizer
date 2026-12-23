@@ -177,7 +177,7 @@ export async function saveAutomation(fd: FormData) {
   const sb = supabaseServer();
   const accountId = String(fd.get('account_id'));
   await sb.from('accounts').update({ automation_enabled: fd.get('automation_enabled') === 'on' }).eq('id', accountId);
-  const autoKeys = Object.entries(ACTION_INFO).filter(([, v]) => v.tier === 'auto').map(([k]) => k);
+  const autoKeys = [...Object.entries(ACTION_INFO).filter(([, v]) => v.tier === 'auto').map(([k]) => k), 'targets'];
   await sb.from('account_automation').upsert(autoKeys.map((k) => ({ account_id: accountId, action_key: k, enabled: fd.get(`a_${k}`) === 'on' })));
   revalidatePath(`/team/accounts/${accountId}`, 'layout');
   redirect(`/team/accounts/${accountId}/instellingen?m=automation`);
@@ -284,7 +284,9 @@ export async function approveStarterInline(accountId: string, selected: string[]
   try {
     let message = 'Niets uitgesloten';
     if (selected.length) {
-      const r = await applyChange({ id: null, account_id: accountId, detector: 'irrelevant_starter', fingerprint: 'starter:irrelevant', campaign_id: null, change: { words: selected } }, 'irrelevant', 'app', p.id, { skipSafety: true });
+      const { data: accS } = await sb.from('accounts').select('starter_review').eq('id', accountId).single();
+      const costs = Object.fromEntries(((accS?.starter_review as any[]) ?? []).filter((e) => selected.includes(e.word)).map((e) => [e.word, Number(e.cost) || 0]));
+      const r = await applyChange({ id: null, account_id: accountId, detector: 'irrelevant_starter', fingerprint: 'starter:irrelevant', campaign_id: null, change: { words: selected, costs } }, 'irrelevant', 'app', p.id, { skipSafety: true });
       message = r.description;
     }
     const now = new Date().toISOString();
@@ -306,7 +308,9 @@ export async function signalInline(accountId: string, word: string, decision: 'e
   try {
     let message = `"${word}" wordt niet meer gesignaleerd`;
     if (decision === 'exclude') {
-      const r = await applyChange({ id: null, account_id: accountId, detector: 'irrelevant_starter', fingerprint: 'signal:irrelevant', campaign_id: null, change: { words: [word] } }, 'irrelevant', 'app', p.id, { skipSafety: true });
+      const { data: accS } = await sb.from('accounts').select('early_signals').eq('id', accountId).single();
+      const sig = ((accS?.early_signals as any[]) ?? []).find((x) => x.word === word);
+      const r = await applyChange({ id: null, account_id: accountId, detector: 'irrelevant_starter', fingerprint: 'signal:irrelevant', campaign_id: null, change: { words: [word], costs: { [word]: Number(sig?.cost) || 0 } } }, 'irrelevant', 'app', p.id, { skipSafety: true });
       message = r.description;
     }
     await sb.from('ngram_decisions').upsert({ account_id: accountId, ngram: word, decision, decided_by: p.id, decided_at: new Date().toISOString() });
@@ -343,4 +347,36 @@ export async function pulseNowInline(accountId: string): Promise<InlineResult> {
   const r = await pulseSafe(acc);
   refresh(accountId);
   return r.ok ? { ok: true, message: 'Check gedaan' } : { ok: false, message: r.message ?? 'Check gaf een afwijking, zie de statusbalk' };
+}
+
+// Eén uitgesloten woord terugdraaien
+export async function revertWordInline(changelogId: string, word: string, accountId: string): Promise<InlineResult> {
+  const p = await requireTeam();
+  const sb = supabaseAdmin();
+  try {
+    const { data: row } = await sb.from('changelog').select('id,account_id,details,reverted_at').eq('id', changelogId).single();
+    if (!row || row.reverted_at) throw new Error('Deze wijziging is al teruggedraaid');
+    const rn = (row.details as any)?.criteria?.[word];
+    if (!rn) throw new Error('Voor dit woord is geen terugdraaigegeven bewaard. Haal het handmatig uit de lijst.');
+    const { data: acc } = await sb.from('accounts').select('customer_id').eq('id', row.account_id).single();
+    const { customer } = await import('@/lib/gads');
+    await ((await customer(acc!.customer_id)) as any).sharedCriteria.remove([rn]);
+    const removed = [...(((row.details as any)?.removed as string[]) ?? []), word];
+    await sb.from('changelog').update({ details: { ...(row.details as any), removed } }).eq('id', row.id);
+    await sb.from('ngram_decisions').upsert({ account_id: accountId, ngram: word, decision: 'keep', decided_by: p.id, decided_at: new Date().toISOString() });
+    const { logEvent } = await import('@/lib/events');
+    await logEvent(accountId, 'teruggedraaid', `Uitsluiting "${word}" teruggedraaid`, { detail: (row.details as any)?.list ? `Uit de lijst "${(row.details as any).list}"` : undefined });
+    refresh(accountId);
+    return { ok: true, message: 'Teruggedraaid' };
+  } catch (e) { return fail(e); }
+}
+
+// Noodstop: alle automatisering over alle klanten aan of uit
+export async function setStopInline(on: boolean): Promise<InlineResult> {
+  const p = await requireTeam();
+  try {
+    await supabaseAdmin().from('app_settings').upsert({ key: 'automation_stop', value: on, updated_by: p.id, updated_at: new Date().toISOString() });
+    revalidatePath('/team/automatiseringen');
+    return { ok: true, message: on ? 'Noodstop staat aan: er wordt niets automatisch doorgevoerd' : 'Automatisering draait weer' };
+  } catch (e) { return fail(e); }
 }

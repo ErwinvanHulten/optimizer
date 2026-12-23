@@ -11,7 +11,7 @@ export function Logo({ dark = false }: { dark?: boolean }) {
   );
 }
 
-export function TeamHeader({ active }: { active: 'overzicht' | 'nieuw' | 'account' | 'instellingen' }) {
+export function TeamHeader({ active }: { active: 'overzicht' | 'nieuw' | 'account' | 'instellingen' | 'automatiseringen' }) {
   return (
     <header className="top">
       <Link href="/team" style={{ display: 'flex', alignItems: 'center', textDecoration: 'none' }}>
@@ -19,6 +19,7 @@ export function TeamHeader({ active }: { active: 'overzicht' | 'nieuw' | 'accoun
       </Link>
       <nav className="nav" aria-label="Hoofdmenu">
         <Link href="/team" className={active === 'overzicht' ? 'on' : ''}>Alle klanten</Link>
+        <Link href="/team/automatiseringen" className={active === 'automatiseringen' ? 'on' : ''}>Automatiseringen</Link>
         <Link href="/team/accounts/new" className={active === 'nieuw' ? 'on' : ''}>Account toevoegen</Link>
         <Link href="/team/instellingen" className={active === 'instellingen' ? 'on' : ''}>Instellingen</Link>
         <form action="/auth/signout" method="post"><button type="submit">Uitloggen</button></form>

@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useFormStatus } from 'react-dom';
 import {
   applyInline, decideInline, skipInline, revertInline, setAutomationInline,
-  excludeNgramsInline, basisApplyInline, basisFinishInline, approveStarterInline, signalInline, type InlineResult
+  excludeNgramsInline, basisApplyInline, basisFinishInline, approveStarterInline, signalInline, revertWordInline, type InlineResult
 } from '../../actions';
 
 const eur = (n: number) => '€ ' + Math.round(n).toLocaleString('nl-NL');
@@ -19,6 +19,7 @@ export function Tabs({ id, counts }: { id: string; counts: Record<string, number
     { href: `${base}/basis`, label: 'Basis op orde', key: 'basis' },
     { href: `${base}/todos`, label: "To-do's", key: 'todos' },
     { href: `${base}/zoektermen`, label: 'Zoektermen', key: 'zoektermen' },
+    { href: `${base}/biedstrategie`, label: 'Biedstrategie', key: 'biedstrategie' },
     { href: `${base}/automatiseringen`, label: 'Automatiseringen', key: 'automatiseringen' },
     { href: `${base}/logboek`, label: 'Logboek', key: 'logboek' },
     { href: `${base}/instellingen`, label: 'Instellingen', key: 'instellingen' }
@@ -408,5 +409,17 @@ export function SignalList({ accountId, signals }: { accountId: string; signals:
         ))}
       </ul>
     </div>
+  );
+}
+
+export function RevertWord({ changelogId, word, accountId }: { changelogId: string; word: string; accountId: string }) {
+  const [pending, start] = useTransition();
+  const [res, setRes] = useState<InlineResult | null>(null);
+  if (res?.ok) return <span className="small s-green">Teruggedraaid</span>;
+  return (
+    <>
+      <button className="linkbtn" disabled={pending} onClick={() => start(async () => setRes(await revertWordInline(changelogId, word, accountId)))}>{pending ? 'Bezig…' : 'Terugdraaien'}</button>
+      {res && !res.ok && <div className="small s-red">{res.message}</div>}
+    </>
   );
 }

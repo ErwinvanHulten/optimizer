@@ -1,5 +1,5 @@
 import { supabaseServer } from '@/lib/supabase/server';
-import { ACTION_INFO } from '@/lib/methodiek';
+import { ACTION_INFO, autoOn, OPT_IN } from '@/lib/methodiek';
 import { MAX_AUTO_PER_NIGHT } from '@/lib/automation';
 import { saveGoals, saveAutomation } from '../../../actions';
 import { Flash } from '../shared';
@@ -14,8 +14,13 @@ export default async function Instellingen({ params, searchParams }: { params: {
   ]);
   if (!a) return null;
   const marge = a.marge != null ? Number(a.marge) : null;
-  const disabledAuto = new Set((prefs ?? []).filter((p) => !p.enabled).map((p) => p.action_key));
-  const autoKeys = Object.entries(ACTION_INFO).filter(([, v]) => v.tier === 'auto');
+  const autoKeys: [string, { label: string }][] = [
+    ...Object.entries(ACTION_INFO).filter(([k, v]) => v.tier === 'auto' && !OPT_IN.includes(k)),
+  ];
+  const optIn: [string, string, string][] = [
+    ['pacing', 'Budget pacing richting maandbudget', 'Dagbudgetten bijsturen zodat het maandbudget precies op gaat. Binnen 10% wordt niets aangepast, maximaal 15% per keer, campagnes in de leerfase of met een wijziging in de laatste 7 dagen blijven buiten schot. Vereist een maandbudget bij de doelstelling.'],
+    ['targets', 'Doel ROAS en doel CPA automatisch bijstellen', 'Alleen bij campagnes met 30 of meer conversies in 30 dagen, buiten de leerfase, in stappen van 10% en hooguit eens per 14 dagen. Raad ik alleen aan voor accounts met stabiel volume.']
+  ];
 
   return (
     <>
@@ -47,7 +52,14 @@ export default async function Instellingen({ params, searchParams }: { params: {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {autoKeys.map(([k, v]) => (
               <label key={k} className="row" style={{ gap: 10, fontSize: 14, border: '1px solid var(--line)', borderRadius: 10, padding: '10px 12px' }}>
-                <input type="checkbox" name={`a_${k}`} defaultChecked={!disabledAuto.has(k)} style={{ width: 18, height: 18 }} /> {v.label}
+                <input type="checkbox" name={`a_${k}`} defaultChecked={autoOn(k, prefs)} style={{ width: 18, height: 18 }} /> {v.label}
+              </label>
+            ))}
+            <div className="stat-label" style={{ marginTop: 8 }}>Alleen als je ze zelf aanzet</div>
+            {optIn.map(([k, label, uitleg]) => (
+              <label key={k} className="row" style={{ gap: 10, fontSize: 14, border: '1px solid var(--orange)', borderRadius: 10, padding: '10px 12px', alignItems: 'flex-start', flexWrap: 'nowrap' }}>
+                <input type="checkbox" name={`a_${k}`} defaultChecked={autoOn(k, prefs)} style={{ width: 18, height: 18, marginTop: 2 }} />
+                <span><strong>{label}</strong><span className="small" style={{ display: 'block', marginTop: 2 }}>{uitleg}</span></span>
               </label>
             ))}
           </div>

@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { supabaseServer } from '@/lib/supabase/server';
-import { actionKeyFor, ACTION_INFO, orderCards, type ActionKey } from '@/lib/methodiek';
+import { actionKeyFor, ACTION_INFO, orderCards, autoOn, type ActionKey } from '@/lib/methodiek';
 import { MAX_AUTO_PER_NIGHT } from '@/lib/automation';
 import { AutomationSwitch, QueueButtons, RevertButton } from '../ui';
 import { dateNl } from '@/lib/format';
@@ -20,10 +20,11 @@ export default async function Automatiseringen({ params }: { params: { id: strin
     sb.from('changelog').select('*').eq('account_id', params.id).gte('applied_at', since).in('source', ['auto', 'app']).order('applied_at', { ascending: false }).limit(30)
   ]);
   if (!a) return null;
-  const disabled = new Set((prefs ?? []).filter((p) => !p.enabled).map((p) => p.action_key));
-  const autoCards = orderCards((open ?? []).filter((c) => { const k = actionKeyFor(c); return k && ACTION_INFO[k].tier === 'auto'; }));
-  const queued = autoCards.filter((c) => !disabled.has(actionKeyFor(c)!));
-  const off = autoCards.filter((c) => disabled.has(actionKeyFor(c)!));
+  const targetsOn = autoOn('targets', prefs);
+  const autoCards = orderCards((open ?? []).filter((c) => { const k = actionKeyFor(c); return k && (ACTION_INFO[k].tier === 'auto' || (targetsOn && (k === 'troas' || k === 'tcpa'))); }));
+  const on = (c: any) => { const k = actionKeyFor(c)!; return k === 'troas' || k === 'tcpa' ? targetsOn : autoOn(k, prefs); };
+  const queued = autoCards.filter(on);
+  const off = autoCards.filter((c) => !on(c));
   const base = `/team/accounts/${a.id}`;
 
   const Row = ({ c, state }: { c: any; state: 'gepland' | 'wacht' | 'uit' }) => {
