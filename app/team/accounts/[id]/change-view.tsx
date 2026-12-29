@@ -5,7 +5,7 @@ import { useState } from 'react';
 type Row = { title: string; spec?: string; id?: string; detail?: string; meta: string[]; badge?: { text: string; tone: 'ok' | 'move' | 'count' }; subs: { label: string; text: string }[] };
 type Block =
   | { kind: 'path'; crumbs: string[]; action?: string }
-  | { kind: 'check'; label: string; items: string[] }
+  | { kind: 'check'; label: string; items: string[]; tone?: 'ok' | 'miss' }
   | { kind: 'heading'; text: string }
   | { kind: 'text'; text: string }
   | { kind: 'rows'; rows: Row[] };
@@ -41,8 +41,8 @@ function parse(text: string): Block[] {
     if (!line) continue;
     const sub = line.match(/^(Oplossing|Bijvoorbeeld):\s*(.*)$/);
     if (sub) { const last = blocks[blocks.length - 1]; if (last?.kind === 'rows') { last.rows[last.rows.length - 1].subs.push({ label: sub[1], text: sub[2] }); continue; } }
-    const chk = line.match(/^(Controleren|Check):\s*(.+)$/i);
-    if (chk) { blocks.push({ kind: 'check', label: chk[1], items: chk[2].split(/,\s*/) }); continue; }
+    const chk = line.match(/^(Controleren|Check|Gevonden op de site|Niet gevonden op de site):\s*(.+)$/i);
+    if (chk) { blocks.push({ kind: 'check', label: chk[1], items: chk[2].split(/,\s*(?![^()]*\))/), tone: /^gevonden/i.test(chk[1]) ? 'ok' : /^niet gevonden/i.test(chk[1]) ? 'miss' : undefined }); continue; }
     if (/^[^·>]{2,40}:$/.test(line)) { blocks.push({ kind: 'heading', text: line.slice(0, -1) }); continue; }
     if (line.includes(' > ') && !line.startsWith('·') && !line.includes(' · ')) {
       const [path, ...rest] = line.split(/:\s(.+)/);
@@ -102,7 +102,7 @@ export function ChangeView({ text }: { text: string }) {
         );
         if (b.kind === 'check') return (
           <div key={i}><div className="cv-label" style={{ marginBottom: 6 }}>{b.label}</div>
-            <ul className="cv-check">{b.items.map((it, j) => <li key={j}>{it.charAt(0).toUpperCase() + it.slice(1)}</li>)}</ul>
+            <ul className={`cv-check ${b.tone ?? ''}`}>{b.items.map((it, j) => <li key={j}>{it.charAt(0).toUpperCase() + it.slice(1)}</li>)}</ul>
           </div>
         );
         if (b.kind === 'heading') return <div key={i} className="cv-label">{b.text}</div>;

@@ -402,3 +402,20 @@ body{background:var(--bg);line-height:1.5;-webkit-font-smoothing:antialiased}
 .lab-verlies{background:#fdf6e7;color:#8a5a0b}
 .lab-zonder_verkoop{background:#fdecea;color:var(--red)}
 .ready-n.lab-winnaar{background:var(--greenbg);color:#1f5f3d}.ready-n.lab-verlies{background:#fdf6e7;color:#8a5a0b}.ready-n.lab-zonder_verkoop{background:#fdecea;color:var(--red)}
+/* Zoektermen beoordelen */
+.tr-group>header{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 18px;background:#f9fafb;border-bottom:1px solid var(--line);border-top:1px solid var(--line);font-size:14px}
+.tr-group:first-child>header{border-top:0}
+.tr-list{list-style:none;margin:0;padding:0}
+.tr-list li{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:10px 18px;border-bottom:1px solid var(--line)}
+.tr-list li:last-child{border-bottom:0}
+.tr-list li.sel{background:#fffaf0}
+.tr-list input[type=checkbox]{width:18px;height:18px;flex:none;accent-color:var(--navy)}
+.tr-main{flex:2 1 260px;min-width:0}
+.tr-term{font-weight:700}
+.tr-word{flex:1 1 200px}
+.tr-word label{display:flex;align-items:center;gap:8px}
+.tr-word input{flex:1;min-width:0;font:inherit;font-size:13px;min-height:32px;border:1px solid var(--line2);border-radius:6px;padding:0 8px;color:var(--navy)}
+.tr-num{display:flex;flex-direction:column;align-items:flex-end;min-width:80px}
+.cv-check.ok li::before{content:'✓';border-color:var(--green);background:var(--green);color:#fff;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.cv-check.miss li{border-style:dashed;color:#7d1d16}
+.cv-check.miss li::before{border-color:#f0b4ae}

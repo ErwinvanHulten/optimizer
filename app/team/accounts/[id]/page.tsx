@@ -18,14 +18,15 @@ export default async function Overzicht({ params, searchParams }: { params: { id
   const pkey = PERIODS[searchParams.p ?? ''] ? searchParams.p! : '30';
   const days = PERIODS[pkey].days;
   const monthStart = new Date(); monthStart.setDate(1); monthStart.setHours(0, 0, 0, 0);
-  const [{ data: a }, { data: daily }, { data: camps }, { data: feed }, { data: monthEv }, { data: open }, { data: runs }] = await Promise.all([
+  const [{ data: a }, { data: daily }, { data: camps }, { data: feed }, { data: monthEv }, { data: open }, { data: runs }, { data: rev }] = await Promise.all([
     sb.from('accounts').select('*').eq('id', params.id).single(),
     sb.from('daily_stats').select('date,cost,conv,value').eq('account_id', params.id).limit(10000),
     sb.from('campaign_stats').select('*').eq('account_id', params.id).order('cost30', { ascending: false }),
     sb.from('events').select('*').eq('account_id', params.id).order('created_at', { ascending: false }).limit(12),
     sb.from('events').select('kind,amount').eq('account_id', params.id).gte('created_at', monthStart.toISOString()).limit(5000),
     sb.from('action_cards').select('detector,fingerprint,change,impact_value,prio').eq('account_id', params.id).eq('status', 'open'),
-    sb.from('analyses').select('*').eq('account_id', params.id).order('started_at', { ascending: false }).limit(8)
+    sb.from('analyses').select('*').eq('account_id', params.id).order('started_at', { ascending: false }).limit(8),
+    sb.from('search_term_reviews').select('cost').eq('account_id', params.id).eq('status', 'open').limit(2000)
   ]);
   if (!a) return null;
   const ecom = a.model === 'ecommerce';
@@ -117,8 +118,8 @@ export default async function Overzicht({ params, searchParams }: { params: { id
             <span><strong>Taken</strong><span className="small">{todos.length + basisN ? (ecom && todoPot ? `samen ${eur(todoPot)} winst per maand potentieel` : 'wachten op jouw akkoord') : a.last_synced_at ? 'niets open' : 'na de eerste analyse'}</span></span>
           </Link>
           <Link href={`${base}/zoektermen`} className="ready-item">
-            <span className={`ready-n ${ngramCost ? 'hot' : ''}`}>{ngramCost ? eur(ngramCost) : '✓'}</span>
-            <span><strong>Zoektermen</strong><span className="small">{ngramCost ? `verspild aan ${ngram?.change?.ngrams?.length} woordcombinaties` : 'geen verspilling boven de drempel'}</span></span>
+            <span className={`ready-n ${ngramCost || (rev ?? []).length ? 'hot' : ''}`}>{ngramCost + (rev ?? []).reduce((t, r) => t + Number(r.cost || 0), 0) ? eur(ngramCost + (rev ?? []).reduce((t, r) => t + Number(r.cost || 0), 0)) : '✓'}</span>
+            <span><strong>Zoektermen</strong><span className="small">{[(rev ?? []).length ? `${(rev ?? []).length} niet relevant` : '', ngramCost ? `${ngram?.change?.ngrams?.length} woordcombinaties zonder conversie` : ''].filter(Boolean).join(' · ') || 'niets te beoordelen'}</span></span>
           </Link>
           <Link href={`${base}/automatiseringen`} className="ready-item">
             <span className="ready-n">{autoQueued}</span>

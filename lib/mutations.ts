@@ -34,7 +34,7 @@ async function enabledCampaigns(c: any, channels: string[]) {
 }
 
 // Gedeelde uitsluitingslijst vinden of aanmaken, woorden toevoegen en koppelen aan campagnes
-async function negativeList(c: any, cid: string, dry: boolean, listName: string, terms: string[], match: 'PHRASE' | 'BROAD', campaignIds: string[]) {
+async function negativeList(c: any, cid: string, dry: boolean, listName: string, terms: string[], match: 'PHRASE' | 'BROAD' | 'EXACT', campaignIds: string[]) {
   const sets = await c.query(`SELECT shared_set.resource_name, shared_set.name FROM shared_set WHERE shared_set.type = 'NEGATIVE_KEYWORDS' AND shared_set.status = 'ENABLED'`);
   let setRn: string | null = sets.find((s: any) => s.shared_set.name === listName)?.shared_set.resource_name ?? null;
   if (!setRn) {
@@ -154,18 +154,20 @@ export async function execute(key: ActionKey, cid: string, card: Card, dry: bool
 
     case 'irrelevant': {
       const words: string[] = (card.change?.words ?? []).map((w: string) => w.toLowerCase().trim()).filter(Boolean);
-      if (!words.length) throw new Error('Geen woorden gekozen');
+      const exactTerms: string[] = (card.change?.exact ?? []).map((w: string) => w.toLowerCase().trim()).filter(Boolean);
+      if (!words.length && !exactTerms.length) throw new Error('Geen woorden gekozen');
       const camps = await enabledCampaigns(c, ['SEARCH', 'SHOPPING', 'PERFORMANCE_MAX']);
       const ids = camps.map((x: any) => x.id);
       const single = words.filter((w) => !w.includes(' ')), multi = words.filter((w) => w.includes(' '));
       const r1 = single.length ? await negativeList(c, cid, dry, 'Irrelevant', single, 'BROAD', ids) : null;
       const r2 = multi.length ? await negativeList(c, cid, dry, 'Irrelevant', multi, 'PHRASE', ids) : null;
-      const added = [...(r1?.added ?? []), ...(r2?.added ?? [])];
-      const links = [...(r1?.links ?? []), ...(r2?.links ?? [])];
+      const r3 = exactTerms.length ? await negativeList(c, cid, dry, 'Irrelevant', exactTerms, 'EXACT', ids) : null;
+      const added = [...(r1?.added ?? []), ...(r2?.added ?? []), ...(r3?.added ?? [])];
+      const links = [...(r1?.links ?? []), ...(r2?.links ?? []), ...(r3?.links ?? [])];
       return {
         description: `${added.length} irrelevante woorden toegevoegd aan de lijst "Irrelevant"${links.length ? `, lijst gekoppeld aan ${links.length} campagnes` : ''}`,
-        undo: { kind: 'remove', sharedCriteria: [...(r1?.criteria ?? []), ...(r2?.criteria ?? [])], campaignSharedSets: links },
-        details: { added, list: 'Irrelevant', criteria: { ...(r1?.critMap ?? {}), ...(r2?.critMap ?? {}) }, costs: card.change?.costs ?? {} }
+        undo: { kind: 'remove', sharedCriteria: [...(r1?.criteria ?? []), ...(r2?.criteria ?? []), ...(r3?.criteria ?? [])], campaignSharedSets: links },
+        details: { added, list: 'Irrelevant', criteria: { ...(r1?.critMap ?? {}), ...(r2?.critMap ?? {}), ...(r3?.critMap ?? {}) }, costs: card.change?.costs ?? {} }
       };
     }
 

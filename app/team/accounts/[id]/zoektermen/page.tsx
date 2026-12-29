@@ -2,19 +2,22 @@ import { supabaseServer } from '@/lib/supabase/server';
 import { eur } from '@/lib/format';
 import Link from 'next/link';
 import { NgramReview, SignalList, RevertWord } from '../ui';
+import { TermReview } from './review';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
 
 export default async function Zoektermen({ params, searchParams }: { params: { id: string }; searchParams: { v?: string } }) {
   const sb = supabaseServer();
-  const [{ data: a }, { data: card }, { data: decisions }] = await Promise.all([
+  const [{ data: a }, { data: card }, { data: decisions }, { data: review }] = await Promise.all([
     sb.from('accounts').select('id,last_synced_at,model,early_signals').eq('id', params.id).single(),
     sb.from('action_cards').select('*').eq('account_id', params.id).eq('status', 'open').eq('detector', 'ngram_waste').maybeSingle(),
-    sb.from('ngram_decisions').select('ngram,decision,decided_at').eq('account_id', params.id).order('decided_at', { ascending: false }).limit(60)
+    sb.from('ngram_decisions').select('ngram,decision,decided_at').eq('account_id', params.id).order('decided_at', { ascending: false }).limit(60),
+    sb.from('search_term_reviews').select('term,word,exact,reason,zeker,source,campaign_name,clicks,cost,first_seen').eq('account_id', params.id).eq('status', 'open').order('cost', { ascending: false }).limit(300)
   ]);
   if (!a) return null;
-  const view = searchParams.v === 'uitgesloten' ? 'uitgesloten' : 'voorstellen';
+  const view = searchParams.v === 'uitgesloten' ? 'uitgesloten' : searchParams.v === 'combinaties' ? 'voorstellen' : 'beoordelen';
+  const openReview = (review ?? []).map((r) => ({ ...r, clicks: Number(r.clicks || 0), cost: Number(r.cost || 0) }));
   const base = `/team/accounts/${a.id}/zoektermen`;
   const SOURCE: Record<string, string> = { auto: 'Automatisch', app: 'Via de app', manual: 'Handmatig' };
   const LIST: Record<string, string> = { ngram: 'Niet converterend (N-gram)', irrelevant: 'Irrelevant', brand_negatives: 'Merk uitsluitingen' };
@@ -45,19 +48,27 @@ export default async function Zoektermen({ params, searchParams }: { params: { i
     <>
       <div>
         <h1 className="page-title">Zoektermen</h1>
-        <p style={{ margin: '6px 0 0', color: 'var(--muted)', maxWidth: 780 }}>
+        {view === 'voorstellen' ? (
+          <p style={{ margin: '6px 0 0', color: 'var(--muted)', maxWidth: 780 }}>
           {grams.length
             ? <>De Optimizer vond <strong style={{ color: 'var(--navy)' }}>{grams.length} woordcombinaties</strong> die de afgelopen 30 dagen samen <strong style={{ color: 'var(--navy)' }}>{eur(total)}</strong> kostten zonder één conversie. Klap een woord open om de echte zoektermen te zien. Vink uit wat je wilt houden.</>
             : a.last_synced_at ? 'Geen woordcombinaties boven de drempel. Je kunt hieronder wel zelf woorden uitsluiten.' : 'Draai eerst een analyse.'}
         </p>
+        ) : <p className="page-sub">{view === 'beoordelen' ? `${openReview.length ? `${openReview.length} zoektermen passen niet bij het aanbod.` : 'Geen nieuwe zoektermen die niet passen.'} Woordcombinaties die geld kosten zonder conversie staan bij Woordcombinaties.` : 'Alles wat via de Optimizer is uitgesloten, met de kosten ervan in de 30 dagen ervoor.'}</p>}
       </div>
 
       <nav className="seg" aria-label="Weergave">
-        <Link href={base} className={view === 'voorstellen' ? 'on' : ''}>Voorstellen</Link>
+        <Link href={base} className={view === 'beoordelen' ? 'on' : ''}>Te beoordelen{openReview.length ? ` (${openReview.length})` : ''}</Link>
+        <Link href={`${base}?v=combinaties`} className={view === 'voorstellen' ? 'on' : ''}>Woordcombinaties{grams.length ? ` (${grams.length})` : ''}</Link>
         <Link href={`${base}?v=uitgesloten`} className={view === 'uitgesloten' ? 'on' : ''}>Uitgesloten</Link>
       </nav>
 
-      {view === 'uitgesloten' ? (
+      {view === 'beoordelen' ? (
+        <>
+          <p className="small" style={{ margin: 0, maxWidth: 780 }}>Elke nacht bekijkt de Optimizer de nieuwe zoektermen zonder conversie: eerst met de woordenlijst van Brandness, daarna tegen het bedrijfsprofiel en de eigen zoekwoorden. Wat niet past bij het aanbod staat hier, met het woord dat je kunt uitsluiten. Raakt dat woord een eigen zoekwoord, dan wordt alleen de zoekterm zelf exact uitgesloten.</p>
+          <TermReview accountId={a.id} rows={openReview as any} />
+        </>
+      ) : view === 'uitgesloten' ? (
         <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="row between">
             <h3 style={{ fontSize: 18 }}>Uitgesloten door de Optimizer</h3>

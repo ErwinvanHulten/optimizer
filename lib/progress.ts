@@ -11,6 +11,7 @@ export const STEPS: { key: string; label: string }[] = [
   { key: 'conversies', label: 'Conversies verifiëren' },
   { key: 'funnel', label: 'Funnel doorrekenen' },
   { key: 'zoekwoorden', label: 'Zoekwoorden, producten en uitsluitingen controleren' },
+  { key: 'beoordelen', label: 'Nieuwe zoektermen op relevantie beoordelen' },
   { key: 'kansen', label: 'Kansen bepalen' }
 ];
 
@@ -19,8 +20,9 @@ export class Progress {
   steps: Step[] = STEPS.map((s) => ({ ...s, status: 'bezig' as StepStatus }));
   private chain: Promise<unknown> = Promise.resolve();
 
-  static async start(accountId: string, trigger: string) {
+  static async start(accountId: string, trigger: string, opts: { skip?: string[] } = {}) {
     const p = new Progress();
+    if (opts.skip?.length) p.steps = p.steps.filter((s) => !opts.skip!.includes(s.key));
     p.steps[p.steps.length - 1].status = 'wacht';
     try {
       const { data } = await supabaseAdmin().from('analyses').insert({ account_id: accountId, trigger, status: 'running', steps: p.steps }).select('id').single();

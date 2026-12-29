@@ -9,6 +9,7 @@ import { getSettings } from './gads-settings';
 import { methodiekFor } from './methodiek';
 import { breakEvenRoas } from './profit';
 import { updateProductLabels } from './products';
+import { reviewSearchTerms } from './term-review';
 import { runAutomations } from './automation';
 import { warningsFor } from './warnings';
 import { logEvent } from './events';
@@ -64,7 +65,7 @@ export async function runAccount(accountId: string, trigger: 'nacht' | 'handmati
     if (s !== 'active') return { skipped: 'Uitnodiging nog niet geaccepteerd' };
   }
   const cid = acc.customer_id as string;
-  const prog = await Progress.start(acc.id, trigger);
+  const prog = await Progress.start(acc.id, trigger, { skip: acc.model === 'leadgen' ? ['funnel'] : [] });
   try {
     const { today, dates } = amsterdamDates(30);
     const d14 = new Set(dates.slice(-14));
@@ -92,7 +93,7 @@ export async function runAccount(accountId: string, trigger: 'nacht' | 'handmati
           ? `Funnel: ${nl(funnel.clicks)} klikken → ${nl(funnel.cart)} winkelwagens → ${nl(funnel.checkout)} checkouts → ${nl(funnel.purchase)} aankopen`
           : 'Funnel niet volledig te meten: winkelwagen of checkout ontbreekt');
       } catch { await prog.set('funnel', 'Funnel kon niet worden opgehaald', 'fout'); }
-    } else await prog.set('funnel', 'Funnel: niet van toepassing bij leadgen', 'overgeslagen');
+    }
 
     // Zoekwoorden, producten, uitsluitingen en lijstkoppelingen
     let extra: ExtraData | null = null;
@@ -162,11 +163,24 @@ export async function runAccount(accountId: string, trigger: 'nacht' | 'handmati
       if (gone.length) await sb.from('observations').delete().eq('account_id', acc.id).in('key', gone);
     }
 
+    // Gelezen pagina's van de website, voor de controle in de funnelkaart
+    let snapshot: { pages: { url: string; text: string }[]; countries: string[] } | null = null;
+    if (model === 'ecommerce') {
+      const [{ data: snap }, { data: prof }] = await Promise.all([
+        sb.from('site_snapshots').select('pages').eq('account_id', acc.id).maybeSingle(),
+        sb.from('account_profile').select('countries').eq('account_id', acc.id).maybeSingle()
+      ]);
+      snapshot = { pages: Array.isArray(snap?.pages) ? (snap!.pages as any[]) : [], countries: (prof?.countries as string[]) ?? ['NL'] };
+    }
     const drafts = [
       ...runDetectors({ account, campaigns, daily, searchTerms, negatives: negKw.negatives, keywords: negKw.keywords, conversions, mtdCost, today, dates, brandTerms, keepNgrams }),
       ...runSettingsChecks({ account, campaigns, s: settings, brandTerms, negatives: negKw.negatives, keywords: negKw.keywords, learningDays }),
       ...(convDetails ? runConversionChecks(model, convDetails) : []),
-      ...runFunnelChecks(model, funnel),
+      ...runFunnelChecks(model, funnel, {
+        aov: (() => { const cv = rows.reduce((t, c) => t + c.conv30, 0); return cv ? rows.reduce((t, c) => t + c.value30, 0) / cv : 0; })(),
+        marge: acc.marge != null ? Number(acc.marge) : null, vatIncl: !!acc.value_incl_vat,
+        pages: snapshot?.pages ?? [], countries: snapshot?.countries ?? ['NL']
+      }),
       ...(weakGroups.length ? [{
         fingerprint: 'ads:weak', detector: 'rsa_weak', module: 'Advertenties', prio: (weakGroups.reduce((t, g) => t + g.cost30, 0) > 300 ? 'hoog' : 'middel') as 'hoog' | 'middel',
         title: `${weakGroups.length} advertentiegroep${weakGroups.length === 1 ? '' : 'en'} met een zwakke of geen advertentie`,
@@ -182,6 +196,13 @@ export async function runAccount(accountId: string, trigger: 'nacht' | 'handmati
         breakEven: breakEvenRoas(acc)
       }) : [])
     ].map((d) => ({ ...d, sop_url: d.sop_url ?? methodiekFor(d.detector)?.url ?? null }));
+
+    // Nieuwe zoektermen dagelijks op relevantie beoordelen
+    try {
+      const rv = await reviewSearchTerms(acc, searchTerms, negKw.negatives, negKw.keywords, library);
+      await prog.set('beoordelen', rv.reviewed ? `${rv.reviewed} nieuwe zoektermen beoordeeld, ${rv.irrelevant} niet relevant` : 'Geen nieuwe zoektermen om te beoordelen');
+      if (rv.irrelevant) await logEvent(acc.id, 'gevonden', `${rv.irrelevant} nieuwe zoektermen lijken niet relevant`, { detail: 'Bekijk ze bij Zoektermen, Te beoordelen' });
+    } catch (e) { console.error('zoektermen beoordelen', e); await prog.set('beoordelen', 'Zoektermen beoordelen lukte niet', 'fout'); }
 
     // Productlabels voor Shopping en PMax (e-commerce met marge)
     let labelInfo: { total: number; winnaar: number; verlies: number; zonder_verkoop: number } | null = null;

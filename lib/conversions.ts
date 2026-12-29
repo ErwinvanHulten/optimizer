@@ -12,6 +12,7 @@ export type FunnelStage = { clicks: number; cart: number; checkout: number; purc
 export type Funnel = FunnelStage & {
   measured: { cart: boolean; checkout: boolean; purchase: boolean };
   perCampaign: (FunnelStage & { id: string; name: string })[];
+  devices?: { device: string; clicks: number; cart: number; purchase: number }[];
 };
 
 export const MICRO = ['ADD_TO_CART', 'BEGIN_CHECKOUT', 'PAGE_VIEW', 'ENGAGEMENT', 'DOWNLOAD', 'SIGNUP', 'OUTBOUND_CLICK', 'GET_DIRECTIONS', 'STORE_VISIT', 'DEFAULT'];
@@ -91,5 +92,28 @@ export async function getFunnel(cid: string, campaigns: { campaign_id: string; n
     cart: Math.round(by.get(x.campaign_id)?.cart ?? 0), checkout: Math.round(by.get(x.campaign_id)?.checkout ?? 0), purchase: Math.round(by.get(x.campaign_id)?.purchase ?? 0)
   })).sort((a, b) => b.cost - a.cost);
   const tot = perCampaign.reduce((t, x) => ({ clicks: t.clicks + x.clicks, cart: t.cart + x.cart, checkout: t.checkout + x.checkout, purchase: t.purchase + x.purchase, cost: t.cost + x.cost }), { clicks: 0, cart: 0, checkout: 0, purchase: 0, cost: 0 });
-  return { ...tot, measured: seen, perCampaign };
+  // Verdeling per apparaat: haakt mobiel veel vaker af, dan zit het probleem meestal in de mobiele checkout
+  let devices: Funnel['devices'];
+  try {
+    const dr = await c.query(`
+      SELECT segments.device, segments.conversion_action, segments.conversion_action_category, metrics.all_conversions, metrics.conversions
+      FROM campaign
+      WHERE segments.date DURING LAST_30_DAYS AND campaign.status = 'ENABLED'
+        AND segments.conversion_action_category IN ('ADD_TO_CART', 'PURCHASE')`);
+    const cr = await c.query(`SELECT segments.device, metrics.clicks FROM campaign WHERE segments.date DURING LAST_30_DAYS AND campaign.status = 'ENABLED' AND metrics.clicks > 0`);
+    const dev = new Map<string, { clicks: number; acts: Map<string, number>; purchase: number }>();
+    const get = (d: string) => { if (!dev.has(d)) dev.set(d, { clicks: 0, acts: new Map(), purchase: 0 }); return dev.get(d)!; };
+    for (const r of dr) {
+      const d = nm(enums.Device as never, r.segments?.device);
+      const cat = nm(enums.ConversionActionCategory as never, r.segments?.conversion_action_category);
+      const g = get(d);
+      if (cat === 'ADD_TO_CART') { const a = String(r.segments?.conversion_action); g.acts.set(a, (g.acts.get(a) ?? 0) + Number(r.metrics?.all_conversions ?? 0)); }
+      else g.purchase += Number(r.metrics?.conversions ?? 0);
+    }
+    for (const r of cr) get(nm(enums.Device as never, r.segments?.device)).clicks += Number(r.metrics?.clicks ?? 0);
+    devices = [...dev.entries()].filter(([d]) => ['MOBILE', 'DESKTOP', 'TABLET'].includes(d)).map(([device, g]) => ({
+      device, clicks: g.clicks, cart: Math.round(Math.max(0, ...g.acts.values())), purchase: Math.round(g.purchase)
+    })).filter((x) => x.clicks > 0 || x.cart > 0);
+  } catch { devices = undefined; }
+  return { ...tot, measured: seen, perCampaign, devices };
 }

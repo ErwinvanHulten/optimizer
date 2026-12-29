@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { requireTeam } from '@/lib/auth';
 import { supabaseServer } from '@/lib/supabase/server';
 import { cleanCid } from '@/lib/format';
-import { sendLinkInvite, getAccountInfo, errorText } from '@/lib/gads';
+import { sendLinkInvite, getAccountInfo, errorText, getNegativesAndKeywords } from '@/lib/gads';
 import { runAccount, refreshLinkStatus } from '@/lib/pipeline';
 import { applyCard, applyChange, revertChange, runAutomations } from '@/lib/automation';
 import { pulseSafe } from '@/lib/pulse';
@@ -419,4 +419,44 @@ export async function saveProductSettings(fd: FormData) {
   }).eq('id', id);
   revalidatePath(`/team/accounts/${id}`, 'layout');
   redirect(`/team/accounts/${id}/producten?m=products_saved`);
+}
+
+// Zoektermen beoordelen: gekozen woorden uitsluiten in de lijst Irrelevant
+export async function excludeReviewInline(accountId: string, items: { term: string; word: string; exact: boolean }[]): Promise<InlineResult> {
+  const p = await requireTeam();
+  const sb = supabaseAdmin();
+  try {
+    const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
+    const has = (text: string, w: string) => ` ${norm(text)} `.includes(` ${norm(w)} `);
+    const clean = items.map((i) => ({ term: norm(i.term), word: norm(i.word || i.term), exact: !!i.exact })).filter((i) => i.term && i.word);
+    if (!clean.length) throw new Error('Niets geselecteerd');
+    for (const i of clean) if (!i.exact && !has(i.term, i.word)) throw new Error(`"${i.word}" staat niet in de zoekterm "${i.term}"`);
+    // Botst een (aangepast) woord met een eigen zoekwoord? Dan alleen die zoekterm exact uitsluiten.
+    const { data: acc } = await sb.from('accounts').select('customer_id').eq('id', accountId).single();
+    const { keywords } = await getNegativesAndKeywords(acc!.customer_id);
+    const moved: string[] = [];
+    for (const i of clean) if (!i.exact && [...keywords].some((k) => has(k, i.word))) { moved.push(i.word); i.exact = true; i.word = i.term; }
+    const words = [...new Set(clean.filter((i) => !i.exact).map((i) => i.word))];
+    const exact = [...new Set(clean.filter((i) => i.exact).map((i) => i.term))];
+    const { data: open } = await sb.from('search_term_reviews').select('term,cost').eq('account_id', accountId).eq('status', 'open');
+    const costs: Record<string, number> = {};
+    for (const w of words) costs[w] = Math.round((open ?? []).filter((o) => has(o.term, w)).reduce((t, o) => t + Number(o.cost || 0), 0));
+    for (const e of exact) costs[e] = Math.round(Number((open ?? []).find((o) => o.term === e)?.cost ?? 0));
+    const r = await applyChange({ id: null, account_id: accountId, detector: 'term_review', fingerprint: 'terms:review', campaign_id: null, change: { words, exact, costs } }, 'irrelevant', 'app', p.id, { skipSafety: true });
+    // Alles wat nu geblokkeerd wordt, van de lijst halen
+    const done = (open ?? []).map((o) => o.term).filter((t) => exact.includes(t) || words.some((w) => has(t, w)));
+    if (done.length) await sb.from('search_term_reviews').update({ status: 'uitgesloten', decided_by: p.id, decided_at: new Date().toISOString() }).eq('account_id', accountId).in('term', done);
+    refresh(accountId);
+    return { ok: true, message: `${r.description}${moved.length ? `. ${moved.map((m) => `"${m}"`).join(', ')} staat in een eigen zoekwoord, daarom alleen die zoekterm exact uitgesloten` : ''}` };
+  } catch (e) { return fail(e); }
+}
+
+export async function markRelevantInline(accountId: string, terms: string[]): Promise<InlineResult> {
+  const p = await requireTeam();
+  try {
+    if (!terms.length) throw new Error('Niets geselecteerd');
+    await supabaseAdmin().from('search_term_reviews').update({ status: 'relevant', verdict: 'relevant', decided_by: p.id, decided_at: new Date().toISOString() }).eq('account_id', accountId).in('term', terms);
+    refresh(accountId);
+    return { ok: true, message: `${terms.length} ${terms.length === 1 ? 'zoekterm blijft' : 'zoektermen blijven'} gewoon meedoen` };
+  } catch (e) { return fail(e); }
 }

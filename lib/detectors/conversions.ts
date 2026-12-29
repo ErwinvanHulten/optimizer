@@ -8,7 +8,7 @@ const pct = (n: number) => Math.round(n * 100) + '%';
 const line = (c: ConvDetail) => `"${c.name}" · ${c.category.toLowerCase().replace(/_/g, ' ')} · ${c.primary ? 'primair' : 'secundair'} · ${Math.round(c.conv30)} in 30 dagen`;
 const isGa4 = (c: ConvDetail) => c.type.startsWith('GOOGLE_ANALYTICS_4');
 
-export const FUNNEL_RULES = { cartAbandon: 0.7, checkoutAbandon: 0.5, minCart: 30, minCheckout: 20 };
+export const FUNNEL_RULES = { cartAbandon: 0.75, cartHigh: 0.85, checkoutAbandon: 0.5, minCart: 30, minCheckout: 20, deviceGap: 0.1 };
 
 export function runConversionChecks(model: 'ecommerce' | 'leadgen', convs: ConvDetail[]): CardDraft[] {
   const out: CardDraft[] = [];
@@ -130,7 +130,28 @@ export function runConversionChecks(model: 'ecommerce' | 'leadgen', convs: ConvD
   return out;
 }
 
-export function runFunnelChecks(model: 'ecommerce' | 'leadgen', f: Funnel | null): CardDraft[] {
+export type FunnelCtx = { aov: number; marge: number | null; vatIncl: boolean; pages?: { url: string; text: string }[]; countries?: string[] };
+
+// Wat er op de gelezen pagina's van de site te vinden is (de checkout zelf lezen we niet)
+export function siteChecks(pages: { text: string }[], countries: string[] = ['NL']) {
+  const all = pages.map((p) => p.text).join(' \n ').toLowerCase();
+  const items: [string, RegExp][] = [
+    ['verzendkosten of gratis verzending vermeld', /verzendkosten|gratis (verzending|verzonden|bezorging|bezorgd)|bezorgkosten/],
+    ['iDEAL', /\bideal\b/],
+    ['achteraf betalen (Klarna, Riverty, in3)', /klarna|achteraf betalen|riverty|\bin3\b/],
+    ['PayPal', /paypal/],
+    ...(countries.includes('BE') ? [['Bancontact', /bancontact/] as [string, RegExp]] : []),
+    ['bestellen als gast of zonder account', /als gast|zonder (een )?account|gastaccount|geen account nodig/],
+    ['levertijd', /levertijd|morgen in huis|werkdag|bezorgd binnen|voor \d{1,2}[:.]?\d{0,2} ?(uur)? besteld/],
+    ['retour of bedenktijd', /retour|ruilen|bedenktijd|terugsturen/],
+    ['keurmerk of reviews', /thuiswinkel|trusted shops|kiyoh|trustpilot|webwinkelkeur|feedback ?company|klantbeoordeling|reviews/]
+  ];
+  return { found: items.filter(([, r]) => r.test(all)).map(([n]) => n), missing: items.filter(([, r]) => !r.test(all)).map(([n]) => n) };
+}
+
+const DEV: Record<string, string> = { MOBILE: 'Mobiel', DESKTOP: 'Desktop', TABLET: 'Tablet' };
+
+export function runFunnelChecks(model: 'ecommerce' | 'leadgen', f: Funnel | null, ctx?: FunnelCtx): CardDraft[] {
   if (model !== 'ecommerce' || !f) return [];
   const out: CardDraft[] = [];
   const base = { detector: 'funnel_leak', module: 'Funnel', sop_ref: 'SOP Optimize Cart and Checkout Flow' } as const;
@@ -154,12 +175,37 @@ export function runFunnelChecks(model: 'ecommerce' | 'leadgen', f: Funnel | null
     change_text: [`Klikken ${f.clicks} → winkelwagen ${f.cart} → checkout ${f.checkout} → aankoop ${f.purchase}`, ...campLines].join('\n'),
     change: { type: 'info' }, impact_value: 0, impact_label: 'Lek in de checkout', confidence: 'hoog'
   });
-  if (f.cart >= FUNNEL_RULES.minCart && cartAb > FUNNEL_RULES.cartAbandon) out.push({
-    ...base, fingerprint: 'funnel:cart', prio: cartAb > 0.85 ? 'hoog' : 'middel',
-    title: `${pct(cartAb)} van de winkelwagens wordt geen aankoop`,
-    why_team: `Van ${f.cart} winkelwagens kwamen er ${f.purchase} aankopen (30 dagen, advertentieverkeer). Gebruikelijk is 65 tot 75% verlaten. Kijk naar de winkelwagenpagina (verzendkosten pas laat zichtbaar, geen vertrouwen) en zet een verlaten winkelwagen flow aan in de e-mail.`,
-    change_text: [`Klikken ${f.clicks} → winkelwagen ${f.cart} → checkout ${f.checkout} → aankoop ${f.purchase}`, ...campLines].join('\n'),
-    change: { type: 'info' }, impact_value: 0, impact_label: 'Lek na winkelwagen', confidence: 'hoog'
-  });
+  if (f.cart >= FUNNEL_RULES.minCart && cartAb > FUNNEL_RULES.cartAbandon) {
+    const cartToCo = f.cart ? 1 - f.checkout / f.cart : 0;
+    // Waar haken ze af: voor de checkout of in de checkout
+    const where = f.checkout > 0 && cartToCo > coAb ? 'het grootste verlies zit tussen winkelwagen en checkout: denk aan verzendkosten die pas in de winkelwagen verschijnen, een levertijd die tegenvalt of twijfel over de prijs.' : 'het grootste verlies zit in de checkout zelf: denk aan een verplicht account, ontbrekende betaalmethodes of een fout bij het betalen.';
+    // Mobiel tegenover desktop
+    const devLines: string[] = [];
+    let devNote = '';
+    const ab = (d: { cart: number; purchase: number }) => (d.cart ? 1 - d.purchase / d.cart : 0);
+    const dv = (f.devices ?? []).filter((d) => d.cart >= 5);
+    for (const d of dv) devLines.push(`${DEV[d.device] ?? d.device} · ${d.cart} winkelwagens · ${d.purchase} aankopen · ${pct(ab(d))} afgehaakt`);
+    const mob = dv.find((d) => d.device === 'MOBILE'), desk = dv.find((d) => d.device === 'DESKTOP');
+    if (mob && desk && ab(mob) - ab(desk) >= FUNNEL_RULES.deviceGap) devNote = ` Op mobiel haakt ${pct(ab(mob))} af tegen ${pct(ab(desk))} op desktop: test de checkout op een telefoon, daar zit het probleem waarschijnlijk.`;
+    // Wat het oplevert als 5 procentpunt minder afhaakt
+    const extra = f.cart * 0.05;
+    const omzet = extra * (ctx?.aov ?? 0);
+    const winst = ctx?.marge ? (omzet / (ctx.vatIncl ? 1.21 : 1)) * ctx.marge : null;
+    const money = ctx?.aov ? ` Haakt 5 procentpunt minder af, dan zijn dat ongeveer ${Math.round(extra)} extra aankopen per maand, goed voor ${eur(omzet)} omzet${winst != null ? ` en ${eur(winst)} brutowinst` : ''}, zonder extra advertentiekosten.` : '';
+    const site = ctx?.pages?.length ? siteChecks(ctx.pages, ctx.countries) : null;
+    out.push({
+      ...base, fingerprint: 'funnel:cart', prio: cartAb > FUNNEL_RULES.cartHigh ? 'hoog' : 'middel',
+      title: `${pct(cartAb)} van de winkelwagens wordt geen aankoop`,
+      why_team: `Van ${f.cart} winkelwagens kwamen er ${f.purchase} aankopen (30 dagen, advertentieverkeer). Gemiddeld haakt zo'n 70% af, dus dit ligt erboven.${money} Controleer eerst de meting: wordt de winkelwagen per klik geteld in plaats van één keer per bezoek, of komen aankopen via iDEAL en PayPal niet terug op de bedankpagina? Vergelijk de gemeten aankopen met de orders in de webshop. Klopt de meting, dan: ${where}${devNote} Staat er nog geen mail voor een verlaten winkelwagen, dan is dat de snelste winst.`,
+      change_text: [
+        `Klikken ${f.clicks} → winkelwagen ${f.cart} → checkout ${f.checkout} → aankoop ${f.purchase}`,
+        ...devLines,
+        ...(site?.found.length ? [`Gevonden op de site: ${site.found.join(', ')}`] : []),
+        ...(site?.missing.length ? [`Niet gevonden op de site: ${site.missing.join(', ')}`] : []),
+        ...campLines
+      ].join('\n'),
+      change: { type: 'info' }, impact_value: winst != null ? Math.round(winst) : 0, impact_label: winst != null ? `${eur(winst)} winst / mnd bij 5% minder afhakers` : 'Lek na winkelwagen', confidence: f.cart >= 100 ? 'hoog' : 'middel'
+    });
+  }
   return out;
 }

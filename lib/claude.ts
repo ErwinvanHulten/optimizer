@@ -225,3 +225,29 @@ export function validateRsa(d: { headlines: Item[]; descriptions: Item[]; path1?
     descriptions: dedupe(d.descriptions.map((x) => check(x, 90, pages)))
   };
 }
+
+// 5. Zoektermen beoordelen op relevantie voor het aanbod. Alleen een oordeel, de controle gebeurt in code.
+export type TermVerdict = { term: string; relevant: boolean; word: string; reason: string; zeker: 'hoog' | 'middel' | 'laag' };
+export async function classifyTerms(ctx: { naam: string; profile: string; keywords: string[]; converting: string[] }, terms: string[]): Promise<TermVerdict[]> {
+  if (!terms.length) return [];
+  const r = await ask(`Je bent een ervaren Google Ads specialist die zoektermenrapporten beoordeelt. Je oordeelt streng maar eerlijk: een zoekterm is alleen irrelevant als iemand die zo zoekt vrijwel zeker niet koopt of aanvraagt wat dit bedrijf aanbiedt. Twijfel je, dan is hij relevant. Antwoord uitsluitend met geldige JSON, zonder uitleg en zonder codeblok.`,
+`Bedrijf: ${ctx.naam}
+${ctx.profile || '(geen bedrijfsprofiel ingevuld, leid het aanbod af uit de zoekwoorden)'}
+
+Eigen zoekwoorden (voorbeeld): ${ctx.keywords.slice(0, 60).join(', ') || 'onbekend'}
+Zoektermen die converteren (voorbeeld): ${ctx.converting.slice(0, 30).join(', ') || 'geen'}
+
+Beoordeel elke zoekterm hieronder. Geef alleen de zoektermen terug die niet relevant zijn. Per zoekterm:
+- word: het kortste woord of de kortste woordgroep uit de zoekterm zelf die hem irrelevant maakt (bijvoorbeeld "vacature", "gratis", "zelf maken", "tweedehands", een ander merk of product). Letterlijk zoals het in de zoekterm staat.
+- reason: één van informatief, vacature, gratis, zelf maken, tweedehands, ander product, ander merk, locatie, zakelijk of particulier, overig
+- zeker: hoog of middel. Ben je minder zeker, laat de zoekterm dan weg.
+
+Geef JSON: {"irrelevant": [{"term": "...", "word": "...", "reason": "...", "zeker": "hoog"}]}. Zijn alle zoektermen relevant, geef dan {"irrelevant": []}.
+
+ZOEKTERMEN:
+${terms.map((t) => `- ${t}`).join('\n')}`, 4000);
+  return (r.irrelevant ?? []).map((t: any) => ({
+    term: String(t.term ?? '').toLowerCase().trim(), relevant: false, word: String(t.word ?? '').toLowerCase().trim(),
+    reason: String(t.reason ?? 'overig'), zeker: (['hoog', 'middel', 'laag'].includes(t.zeker) ? t.zeker : 'laag') as TermVerdict['zeker']
+  })).filter((t: TermVerdict) => t.term);
+}
