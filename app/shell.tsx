@@ -32,7 +32,7 @@ function dotOf(a: ShellAccount) {
   return a.score < 65 ? 'red' : a.score < 80 ? 'amber' : 'green';
 }
 
-function Switcher({ accounts, current }: { accounts: ShellAccount[]; current: ShellAccount | null }) {
+function Switcher({ accounts, current, canAdd = true }: { accounts: ShellAccount[]; current: ShellAccount | null; canAdd?: boolean }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const box = useRef<HTMLDivElement>(null);
@@ -68,7 +68,7 @@ function Switcher({ accounts, current }: { accounts: ShellAccount[]; current: Sh
             ))}
             {list.length === 0 && <li className="small" style={{ padding: '8px 10px' }}>Geen klant gevonden</li>}
           </ul>
-          <Link href="/team/accounts/new" className="sw-add" onClick={() => setOpen(false)}><Icon name="plus" size={16} /> Account toevoegen</Link>
+          {canAdd && <Link href="/team/accounts/new" className="sw-add" onClick={() => setOpen(false)}><Icon name="plus" size={16} /> Account toevoegen</Link>}
         </div>
       )}
     </div>
@@ -84,7 +84,7 @@ function Item({ href, icon, label, on, count, tone }: { href: string; icon: stri
   );
 }
 
-export function Sidebar({ accounts, appName, userName }: { accounts: ShellAccount[]; appName: string; userName: string }) {
+export function Sidebar({ accounts, appName, userName, staff = true, admin = false, workspace = '' }: { accounts: ShellAccount[]; appName: string; userName: string; staff?: boolean; admin?: boolean; workspace?: string }) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
@@ -108,7 +108,7 @@ export function Sidebar({ accounts, appName, userName }: { accounts: ShellAccoun
 
         <div className="side-sec">
           <div className="side-label">Klant</div>
-          <Switcher accounts={accounts} current={current} />
+          <Switcher accounts={accounts} current={current} canAdd={staff} />
         </div>
 
         {current && (
@@ -126,11 +126,12 @@ export function Sidebar({ accounts, appName, userName }: { accounts: ShellAccoun
         )}
 
         <nav className="side-nav side-team" aria-label="Team">
-          <div className="side-label">Team</div>
-          <Item href="/team" icon="klanten" label="Alle klanten" on={path === '/team'} count={totalOpen} />
-          <Item href="/team/automatiseringen" icon="auto" label="Automatiseringen" on={path.startsWith('/team/automatiseringen')} />
-          <Item href="/team/accounts/new" icon="plus" label="Account toevoegen" on={path === '/team/accounts/new'} />
-          <Item href="/team/instellingen" icon="set" label="Instellingen" on={path.startsWith('/team/instellingen')} />
+          <div className="side-label">{admin && workspace ? workspace : staff ? 'Team' : 'Mijn omgeving'}</div>
+          <Item href="/team" icon="klanten" label={staff ? 'Alle klanten' : 'Mijn accounts'} on={path === '/team'} count={totalOpen} />
+          {staff && <Item href="/team/automatiseringen" icon="auto" label="Automatiseringen" on={path.startsWith('/team/automatiseringen')} />}
+          {staff && <Item href="/team/accounts/new" icon="plus" label="Account toevoegen" on={path === '/team/accounts/new'} />}
+          {staff && <Item href="/team/instellingen" icon="set" label="Instellingen" on={path.startsWith('/team/instellingen')} />}
+          {admin && <Item href="/team/beheer" icon="klanten" label="Beheer" on={path.startsWith('/team/beheer')} />}
         </nav>
 
         <div className="side-foot">

@@ -1,4 +1,4 @@
-import { requireTeam } from '@/lib/auth';
+import { requireStaff } from '@/lib/auth';
 import { supabaseServer } from '@/lib/supabase/server';
 import { listMccAccounts, errorText } from '@/lib/gads';
 import { fmtCid } from '@/lib/format';
@@ -8,7 +8,7 @@ import { addAccount } from '../../actions';
 export const dynamic = 'force-dynamic';
 
 export default async function NewAccount({ searchParams }: { searchParams: { e?: string } }) {
-  await requireTeam();
+  await requireStaff();
   const sb = supabaseServer();
   const { data: existing } = await sb.from('accounts').select('customer_id');
   const taken = new Set((existing ?? []).map((a) => a.customer_id));

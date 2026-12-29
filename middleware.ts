@@ -24,7 +24,7 @@ export async function middleware(req: NextRequest) {
   );
   const { data: { user } } = await sb.auth.getUser();
   const path = req.nextUrl.pathname;
-  const open = path.startsWith('/login') || path.startsWith('/api/cron') || path.startsWith('/api/feed');
+  const open = ['/login', '/signup', '/wachtwoord', '/auth/callback', '/api/cron', '/api/feed'].some((p) => path.startsWith(p));
   if (!user && !open) {
     const url = req.nextUrl.clone();
     url.pathname = '/login';

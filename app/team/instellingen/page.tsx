@@ -1,4 +1,4 @@
-import { requireTeam } from '@/lib/auth';
+import { requireStaff } from '@/lib/auth';
 import { getStatus } from '@/lib/google-connection';
 import { listMccAccounts, errorText } from '@/lib/gads';
 import { redirectUri } from '@/lib/oauth';
@@ -11,7 +11,7 @@ import { addLibraryWord, removeLibraryWord } from '../actions';
 export const dynamic = 'force-dynamic';
 
 export default async function Instellingen({ searchParams }: { searchParams: { m?: string; e?: string; test?: string } }) {
-  const me = await requireTeam();
+  const me = await requireStaff();
   const status = await getStatus();
   const h = headers();
   const origin = `${h.get('x-forwarded-proto') || 'https'}://${h.get('x-forwarded-host') || h.get('host')}`;

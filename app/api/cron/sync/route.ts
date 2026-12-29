@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { runAccount } from '@/lib/pipeline';
+import { usableWorkspaceIds } from '@/lib/workspaces';
 
 export const maxDuration = 300;
 export const dynamic = 'force-dynamic';
@@ -20,6 +21,7 @@ export async function GET(req: Request) {
   const { data: accounts } = await sb.from('accounts')
     .select('id,naam,last_synced_at')
     .in('status', ['active', 'pending'])
+    .in('workspace_id', await usableWorkspaceIds())
     .or(`last_synced_at.is.null,last_synced_at.lt.${since}`)
     .order('last_synced_at', { ascending: true, nullsFirst: true })
     .limit(5);

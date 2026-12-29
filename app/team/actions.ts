@@ -2,7 +2,7 @@
 
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
-import { requireTeam } from '@/lib/auth';
+import { requireTeam, requireAccount, requireStaff, requirePlatformAdmin, assertBelongs, currentWorkspace } from '@/lib/auth';
 import { supabaseServer } from '@/lib/supabase/server';
 import { cleanCid } from '@/lib/format';
 import { sendLinkInvite, getAccountInfo, errorText, getNegativesAndKeywords } from '@/lib/gads';
@@ -32,7 +32,9 @@ function goalsFrom(fd: FormData) {
 }
 
 export async function addAccount(fd: FormData) {
-  await requireTeam();
+  await requireStaff();
+  const ws = await currentWorkspace();
+  if (!ws) redirect('/team/accounts/new?e=' + encodeURIComponent('Geen werkomgeving gevonden.'));
   const sb = supabaseServer();
   const cid = cleanCid(String(fd.get('customer_id') || ''));
   const bron = String(fd.get('bron') || 'intern');
@@ -57,15 +59,15 @@ export async function addAccount(fd: FormData) {
     redirect('/team/accounts/new?e=' + encodeURIComponent('Google Ads: ' + errorText(e)));
   }
   const { data, error } = await sb.from('accounts').insert({
-    customer_id: cid, naam: naam || cid, bron, status, link_resource: link, currency, ...goalsFrom(fd)
+    workspace_id: ws!.id, customer_id: cid, naam: naam || cid, bron, status, link_resource: link, currency, ...goalsFrom(fd)
   }).select('id').single();
   if (error || !data) redirect('/team/accounts/new?e=' + encodeURIComponent(error?.message || 'Opslaan mislukt'));
   redirect(`/team/accounts/${data.id}?m=${bron === 'extern' ? 'invite' : 'added'}`);
 }
 
 export async function saveGoals(fd: FormData) {
-  await requireTeam();
   const id = String(fd.get('id'));
+  await requireAccount(id);
   const sb = supabaseServer();
   await sb.from('accounts').update({
     naam: String(fd.get('naam') || '').trim() || undefined,
@@ -77,8 +79,8 @@ export async function saveGoals(fd: FormData) {
 }
 
 export async function analyseNow(fd: FormData) {
-  await requireTeam();
   const id = String(fd.get('id'));
+  await requireAccount(id);
   let msg = 'analysed';
   try {
     const r = await runAccount(id, 'handmatig');
@@ -92,8 +94,8 @@ export async function analyseNow(fd: FormData) {
 }
 
 export async function checkLink(fd: FormData) {
-  await requireTeam();
   const id = String(fd.get('id'));
+  await requireAccount(id);
   let s: string | null = null;
   try { s = await refreshLinkStatus(id); } catch (e) {
     redirect(`/team/accounts/${id}?e=` + encodeURIComponent(errorText(e)));
@@ -102,6 +104,7 @@ export async function checkLink(fd: FormData) {
 }
 
 async function decideCore(userId: string, id: string, decision: string, accountId: string, reason: string | null) {
+  await assertBelongs('action_cards', id, accountId);
   const sb = supabaseServer();
   const { data: card } = await sb.from('action_cards').select('*').eq('id', id).single();
   if (!card || card.status !== 'open') return;
@@ -132,8 +135,8 @@ async function decideCore(userId: string, id: string, decision: string, accountI
 }
 
 export async function decideCard(fd: FormData) {
-  const p = await requireTeam();
   const accountId = String(fd.get('account_id'));
+  const p = await requireAccount(accountId);
   await decideCore(p.id, String(fd.get('card_id')), String(fd.get('decision')), accountId, String(fd.get('reason') || '') || null);
   revalidatePath(`/team/accounts/${accountId}`, 'layout');
   revalidatePath('/team');
@@ -141,9 +144,9 @@ export async function decideCard(fd: FormData) {
 }
 
 export async function toggleChecklist(fd: FormData) {
-  const p = await requireTeam();
-  const sb = supabaseServer();
   const accountId = String(fd.get('account_id'));
+  const p = await requireAccount(accountId);
+  const sb = supabaseServer();
   const period = String(fd.get('period'));
   const key = String(fd.get('item_key'));
   if (String(fd.get('checked')) === '1') {
@@ -156,8 +159,9 @@ export async function toggleChecklist(fd: FormData) {
 }
 
 export async function applyCardAction(fd: FormData) {
-  const p = await requireTeam();
   const accountId = String(fd.get('account_id'));
+  const p = await requireAccount(accountId);
+  await assertBelongs('action_cards', String(fd.get('card_id')), accountId);
   try { await applyCard(String(fd.get('card_id')), 'app', p.id); }
   catch (e) { redirect(`/team/accounts/${accountId}?e=` + encodeURIComponent(errorText(e)) + '#kaarten'); }
   revalidatePath(`/team/accounts/${accountId}`, 'layout');
@@ -165,8 +169,9 @@ export async function applyCardAction(fd: FormData) {
 }
 
 export async function revertAction(fd: FormData) {
-  const p = await requireTeam();
   const accountId = String(fd.get('account_id'));
+  const p = await requireAccount(accountId);
+  await assertBelongs('changelog', String(fd.get('changelog_id')), accountId);
   try { await revertChange(String(fd.get('changelog_id')), p.id); }
   catch (e) { redirect(`/team/accounts/${accountId}?e=` + encodeURIComponent(errorText(e)) + '#logboek'); }
   revalidatePath(`/team/accounts/${accountId}`, 'layout');
@@ -174,9 +179,9 @@ export async function revertAction(fd: FormData) {
 }
 
 export async function saveAutomation(fd: FormData) {
-  await requireTeam();
-  const sb = supabaseServer();
   const accountId = String(fd.get('account_id'));
+  await requireAccount(accountId);
+  const sb = supabaseServer();
   await sb.from('accounts').update({ automation_enabled: fd.get('automation_enabled') === 'on' }).eq('id', accountId);
   const autoKeys = [...Object.entries(ACTION_INFO).filter(([, v]) => v.tier === 'auto').map(([k]) => k), 'targets', 'profit_budget'].filter((k, i, a) => a.indexOf(k) === i);
   await sb.from('account_automation').upsert(autoKeys.map((k) => ({ account_id: accountId, action_key: k, enabled: fd.get(`a_${k}`) === 'on' })));
@@ -193,32 +198,28 @@ const fail = (e: unknown): InlineResult => ({ ok: false, message: errorText(e) }
 const refresh = (accountId: string) => { revalidatePath(`/team/accounts/${accountId}`, 'layout'); revalidatePath('/team'); };
 
 export async function applyInline(cardId: string, accountId: string): Promise<InlineResult> {
-  const p = await requireTeam();
-  try { const r = await applyCard(cardId, 'app', p.id); refresh(accountId); return { ok: true, message: r.description }; }
+  try { const p = await requireAccount(accountId); await assertBelongs('action_cards', cardId, accountId); const r = await applyCard(cardId, 'app', p.id); refresh(accountId); return { ok: true, message: r.description }; }
   catch (e) { return fail(e); }
 }
 
 export async function decideInline(cardId: string, accountId: string, decision: 'applied' | 'rejected', reason?: string): Promise<InlineResult> {
-  const p = await requireTeam();
-  try { await decideCore(p.id, cardId, decision, accountId, reason ?? (decision === 'rejected' ? null : null)); refresh(accountId); return { ok: true, message: decision === 'applied' ? 'Gemarkeerd als gedaan' : 'Afgewezen' }; }
+  try { const p = await requireAccount(accountId); await decideCore(p.id, cardId, decision, accountId, reason ?? (decision === 'rejected' ? null : null)); refresh(accountId); return { ok: true, message: decision === 'applied' ? 'Gemarkeerd als gedaan' : 'Afgewezen' }; }
   catch (e) { return fail(e); }
 }
 
 export async function skipInline(cardId: string, accountId: string): Promise<InlineResult> {
-  const p = await requireTeam();
-  try { await decideCore(p.id, cardId, 'rejected', accountId, 'Overgeslagen in de wachtrij'); refresh(accountId); return { ok: true, message: 'Overgeslagen, komt 21 dagen niet terug' }; }
+  try { const p = await requireAccount(accountId); await decideCore(p.id, cardId, 'rejected', accountId, 'Overgeslagen in de wachtrij'); refresh(accountId); return { ok: true, message: 'Overgeslagen, komt 21 dagen niet terug' }; }
   catch (e) { return fail(e); }
 }
 
 export async function revertInline(changelogId: string, accountId: string): Promise<InlineResult> {
-  const p = await requireTeam();
-  try { await revertChange(changelogId, p.id); refresh(accountId); return { ok: true, message: 'Teruggedraaid in Google Ads' }; }
+  try { const p = await requireAccount(accountId); await assertBelongs('changelog', changelogId, accountId); await revertChange(changelogId, p.id); refresh(accountId); return { ok: true, message: 'Teruggedraaid in Google Ads' }; }
   catch (e) { return fail(e); }
 }
 
 export async function setAutomationInline(accountId: string, on: boolean): Promise<InlineResult> {
-  await requireTeam();
   try {
+    await requireAccount(accountId);
     await supabaseServer().from('accounts').update({ automation_enabled: on }).eq('id', accountId);
     let applied = 0;
     if (on) { try { applied = (await runAutomations(accountId, { nightly: false })).applied; } catch (e) { console.error('direct doorvoeren', e); } }
@@ -230,9 +231,10 @@ export async function setAutomationInline(accountId: string, on: boolean): Promi
 
 // Zoektermen: geselecteerde combinaties uitsluiten, niet geselecteerde onthouden als "houden"
 export async function excludeNgramsInline(accountId: string, cardId: string | null, selected: string[], keep: string[], extra: string[]): Promise<InlineResult> {
-  const p = await requireTeam();
   const sb = supabaseAdmin();
   try {
+    const p = await requireAccount(accountId);
+    if (cardId) await assertBelongs('action_cards', cardId, accountId);
     const clean = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
     const extras = [...new Set(extra.map(clean).filter((w) => w.length >= 2))];
     let ngrams: any[] = [];
@@ -268,8 +270,9 @@ export async function excludeNgramsInline(accountId: string, cardId: string | nu
 
 // Basis op orde: één punt doorvoeren (de client roept dit punt voor punt aan, zodat je ze live ziet afvinken)
 export async function basisApplyInline(cardId: string, accountId: string): Promise<InlineResult> {
-  const p = await requireTeam();
   try {
+    const p = await requireAccount(accountId);
+    await assertBelongs('action_cards', cardId, accountId);
     const sb = supabaseAdmin();
     const { data: card } = await sb.from('action_cards').select('*').eq('id', cardId).single();
     if (!card || card.status !== 'open') return { ok: true, message: 'Stond al goed' };
@@ -281,7 +284,7 @@ export async function basisApplyInline(cardId: string, accountId: string): Promi
 }
 
 export async function basisFinishInline(accountId: string): Promise<InlineResult> {
-  await requireTeam();
+  try { await requireAccount(accountId); } catch (e) { return fail(e); }
   await supabaseAdmin().from('accounts').update({ basis_done_at: new Date().toISOString() }).eq('id', accountId);
   refresh(accountId);
   return { ok: true, message: 'Basis op orde' };
@@ -289,9 +292,9 @@ export async function basisFinishInline(accountId: string): Promise<InlineResult
 
 // Startlijst irrelevante woorden: alleen wat de gebruiker heeft aangevinkt gaat de lijst in
 export async function approveStarterInline(accountId: string, selected: string[], rejected: string[]): Promise<InlineResult> {
-  const p = await requireTeam();
   const sb = supabaseAdmin();
   try {
+    const p = await requireAccount(accountId);
     let message = 'Niets uitgesloten';
     if (selected.length) {
       const { data: accS } = await sb.from('accounts').select('starter_review').eq('id', accountId).single();
@@ -313,9 +316,9 @@ export async function approveStarterInline(accountId: string, selected: string[]
 
 // Vroeg signaal: één woord uitsluiten of bewust houden
 export async function signalInline(accountId: string, word: string, decision: 'exclude' | 'keep'): Promise<InlineResult> {
-  const p = await requireTeam();
   const sb = supabaseAdmin();
   try {
+    const p = await requireAccount(accountId);
     let message = `"${word}" wordt niet meer gesignaleerd`;
     if (decision === 'exclude') {
       const { data: accS } = await sb.from('accounts').select('early_signals').eq('id', accountId).single();
@@ -333,7 +336,7 @@ export async function signalInline(accountId: string, word: string, decision: 'e
 
 // Brandness bibliotheek
 export async function addLibraryWord(fd: FormData) {
-  const p = await requireTeam();
+  const p = await requireStaff();
   const words = String(fd.get('word') ?? '').split(/[,\n]/).map((w) => w.toLowerCase().trim()).filter((w) => w.length >= 2);
   const category = String(fd.get('category') || 'Eigen woorden').slice(0, 60);
   const model = ['all', 'ecommerce', 'leadgen'].includes(String(fd.get('model'))) ? String(fd.get('model')) : 'all';
@@ -343,7 +346,7 @@ export async function addLibraryWord(fd: FormData) {
 }
 
 export async function removeLibraryWord(fd: FormData) {
-  await requireTeam();
+  await requireStaff();
   await supabaseServer().from('negative_library').update({ active: false }).eq('word', String(fd.get('word')));
   revalidatePath('/team/instellingen');
   redirect('/team/instellingen#bibliotheek');
@@ -351,7 +354,7 @@ export async function removeLibraryWord(fd: FormData) {
 
 // Uurcheck nu draaien voor één account
 export async function pulseNowInline(accountId: string): Promise<InlineResult> {
-  await requireTeam();
+  try { await requireAccount(accountId); } catch (e) { return fail(e); }
   const { data: acc } = await supabaseAdmin().from('accounts').select('id,customer_id').eq('id', accountId).single();
   if (!acc) return { ok: false, message: 'Account niet gevonden' };
   const r = await pulseSafe(acc);
@@ -361,9 +364,10 @@ export async function pulseNowInline(accountId: string): Promise<InlineResult> {
 
 // Eén uitgesloten woord terugdraaien
 export async function revertWordInline(changelogId: string, word: string, accountId: string): Promise<InlineResult> {
-  const p = await requireTeam();
   const sb = supabaseAdmin();
   try {
+    const p = await requireAccount(accountId);
+    await assertBelongs('changelog', changelogId, accountId);
     const { data: row } = await sb.from('changelog').select('id,account_id,details,reverted_at').eq('id', changelogId).single();
     if (!row || row.reverted_at) throw new Error('Deze wijziging is al teruggedraaid');
     const rn = (row.details as any)?.criteria?.[word];
@@ -383,8 +387,8 @@ export async function revertWordInline(changelogId: string, word: string, accoun
 
 // Noodstop: alle automatisering over alle klanten aan of uit
 export async function setStopInline(on: boolean): Promise<InlineResult> {
-  const p = await requireTeam();
   try {
+    const p = await requireStaff();
     await supabaseAdmin().from('app_settings').upsert({ key: 'automation_stop', value: on, updated_by: p.id, updated_at: new Date().toISOString() });
     revalidatePath('/team/automatiseringen');
     return { ok: true, message: on ? 'Noodstop staat aan: er wordt niets automatisch doorgevoerd' : 'Automatisering draait weer' };
@@ -394,8 +398,8 @@ export async function setStopInline(on: boolean): Promise<InlineResult> {
 // Klant verwijderen uit de Optimizer. Alleen beheerders, met de naam als bevestiging.
 // Het Google Ads account en de koppeling in de MCC blijven bestaan.
 export async function deleteAccountInline(accountId: string, typed: string): Promise<InlineResult> {
-  const me = await requireTeam();
   try {
+    const me = await requireAccount(accountId);
     if (me.role !== 'admin') throw new Error('Alleen een beheerder kan klanten verwijderen');
     const sb = supabaseAdmin();
     const { data: a } = await sb.from('accounts').select('id,naam').eq('id', accountId).single();
@@ -409,8 +413,8 @@ export async function deleteAccountInline(accountId: string, typed: string): Pro
 }
 
 export async function saveProductSettings(fd: FormData) {
-  await requireTeam();
   const id = String(fd.get('id'));
+  await requireAccount(id);
   const fl = Number(fd.get('feed_label'));
   const ml = String(fd.get('margin_label') ?? '');
   await supabaseServer().from('accounts').update({
@@ -423,9 +427,9 @@ export async function saveProductSettings(fd: FormData) {
 
 // Zoektermen beoordelen: gekozen woorden uitsluiten in de lijst Irrelevant
 export async function excludeReviewInline(accountId: string, items: { term: string; word: string; exact: boolean }[]): Promise<InlineResult> {
-  const p = await requireTeam();
   const sb = supabaseAdmin();
   try {
+    const p = await requireAccount(accountId);
     const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
     const has = (text: string, w: string) => ` ${norm(text)} `.includes(` ${norm(w)} `);
     const clean = items.map((i) => ({ term: norm(i.term), word: norm(i.word || i.term), exact: !!i.exact })).filter((i) => i.term && i.word);
@@ -452,8 +456,8 @@ export async function excludeReviewInline(accountId: string, items: { term: stri
 }
 
 export async function markRelevantInline(accountId: string, terms: string[]): Promise<InlineResult> {
-  const p = await requireTeam();
   try {
+    const p = await requireAccount(accountId);
     if (!terms.length) throw new Error('Niets geselecteerd');
     await supabaseAdmin().from('search_term_reviews').update({ status: 'relevant', verdict: 'relevant', decided_by: p.id, decided_at: new Date().toISOString() }).eq('account_id', accountId).in('term', terms);
     refresh(accountId);

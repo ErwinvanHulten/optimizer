@@ -1,7 +1,7 @@
 'use server';
 // Schrijflaag en onboarding: website lezen, profiel, advertenties, extensies en nieuwe campagnes. Alles via concepten die een gebruiker goedkeurt.
 import { revalidatePath } from 'next/cache';
-import { requireTeam } from '@/lib/auth';
+import { requireAccount } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { crawl, crawlViaClaude, type Page } from '@/lib/site';
 import { judgeAngles, gapsFor, emptyAngles, type Angles, type AngleKey, type Highlight } from '@/lib/angles';
@@ -47,7 +47,7 @@ async function pagesFor(accountId: string, website: string, force = false): Prom
 
 // Laatste redmiddel: zelf tekst van de site plakken
 export async function savePastedSiteInline(accountId: string, website: string, text: string): Promise<WriteResult> {
-  await requireTeam();
+  await requireAccount(accountId);
   try {
     if (text.trim().length < 200) throw new Error('Plak wat meer tekst, minimaal een paar alinea\'s');
     await supabaseAdmin().from('site_snapshots').upsert({ account_id: accountId, url: website.trim(), pages: [{ url: 'handmatig', title: 'Geplakte tekst van de website', text: text.slice(0, 40000) }], fetched_at: new Date().toISOString() });
@@ -57,7 +57,7 @@ export async function savePastedSiteInline(accountId: string, website: string, t
 
 // Profiel
 export async function suggestProfileInline(accountId: string, website: string, language: string): Promise<WriteResult<any>> {
-  await requireTeam();
+  await requireAccount(accountId);
   try {
     if (!website) throw new Error('Vul eerst de website in');
     const pages = await pagesFor(accountId, website, false);
@@ -67,7 +67,7 @@ export async function suggestProfileInline(accountId: string, website: string, l
 }
 
 export async function saveProfileInline(accountId: string, p: { website: string; description: string; audience: string; angles: Angles; highlights: Highlight[]; countries: string[]; language: string }): Promise<WriteResult<any>> {
-  const me = await requireTeam();
+  const me = await requireAccount(accountId);
   try {
     const clean = emptyAngles();
     (Object.keys(clean) as AngleKey[]).forEach((k) => { clean[k] = (p.angles?.[k] ?? []).filter((i) => i.text?.trim()).map((i) => ({ ...i, text: i.text.trim(), issues: [] })); });
@@ -86,7 +86,7 @@ export async function saveProfileInline(accountId: string, p: { website: string;
 
 // Advertentie voor een bestaande advertentiegroep
 export async function generateRsaInline(accountId: string, adGroupRn: string): Promise<WriteResult<any>> {
-  const me = await requireTeam();
+  const me = await requireAccount(accountId);
   const sb = supabaseAdmin();
   try {
     const profile = await loadProfile(accountId);
@@ -104,7 +104,7 @@ export async function generateRsaInline(accountId: string, adGroupRn: string): P
 }
 
 export async function revalidateRsaInline(accountId: string, content: any): Promise<WriteResult<any>> {
-  await requireTeam();
+  await requireAccount(accountId);
   try {
     const profile = await loadProfile(accountId);
     const pages = await pagesFor(accountId, profile.website);
@@ -113,7 +113,7 @@ export async function revalidateRsaInline(accountId: string, content: any): Prom
 }
 
 export async function placeRsaInline(accountId: string, draftId: string, content: any): Promise<WriteResult> {
-  const me = await requireTeam();
+  const me = await requireAccount(accountId);
   const sb = supabaseAdmin();
   try {
     const r = await applyChange({ id: null, account_id: accountId, detector: 'rsa_weak', fingerprint: `rsa:${content.adGroupRn}`, campaign_id: null, change: content }, 'create_rsa', 'app', me.id, { skipSafety: true });
@@ -126,7 +126,7 @@ export async function placeRsaInline(accountId: string, draftId: string, content
 
 // Extensies
 export async function generateExtensionsInline(accountId: string): Promise<WriteResult<any>> {
-  const me = await requireTeam();
+  const me = await requireAccount(accountId);
   try {
     const profile = await loadProfile(accountId);
     const pages = await pagesFor(accountId, profile.website);
@@ -137,7 +137,7 @@ export async function generateExtensionsInline(accountId: string): Promise<Write
 }
 
 export async function placeExtensionsInline(accountId: string, draftId: string, kind: 'sitelinks' | 'callouts', items: any[]): Promise<WriteResult> {
-  const me = await requireTeam();
+  const me = await requireAccount(accountId);
   try {
     if (items.some((i) => (i.text ?? '').length > 25)) throw new Error('Een tekst is langer dan 25 tekens');
     const r = await applyChange({ id: null, account_id: accountId, detector: 'extensions', fingerprint: `ext:${kind}`, campaign_id: null, change: { items } }, kind === 'sitelinks' ? 'create_sitelinks' : 'create_callouts', 'app', me.id, { skipSafety: true });
@@ -148,7 +148,7 @@ export async function placeExtensionsInline(accountId: string, draftId: string, 
 
 // Onboarding: plan voor een nieuwe zoekcampagne
 export async function planCampaignInline(accountId: string): Promise<WriteResult<any>> {
-  const me = await requireTeam();
+  const me = await requireAccount(accountId);
   const sb = supabaseAdmin();
   try {
     const profile = await loadProfile(accountId);
@@ -166,7 +166,7 @@ export async function planCampaignInline(accountId: string): Promise<WriteResult
 }
 
 export async function writePlanRsaInline(accountId: string, draftId: string, content: any, index: number): Promise<WriteResult<any>> {
-  await requireTeam();
+  await requireAccount(accountId);
   const sb = supabaseAdmin();
   try {
     const profile = await loadProfile(accountId);
@@ -180,7 +180,7 @@ export async function writePlanRsaInline(accountId: string, draftId: string, con
 }
 
 export async function placeCampaignInline(accountId: string, draftId: string, content: any): Promise<WriteResult> {
-  const me = await requireTeam();
+  const me = await requireAccount(accountId);
   const sb = supabaseAdmin();
   try {
     if (!content.adGroups?.length) throw new Error('Het plan heeft geen advertentiegroepen');

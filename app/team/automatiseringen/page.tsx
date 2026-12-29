@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { requireTeam } from '@/lib/auth';
+import { requireStaff, currentWorkspace } from '@/lib/auth';
 import { supabaseServer } from '@/lib/supabase/server';
 import { ACTION_INFO, autoOn, OPT_IN, type ActionKey } from '@/lib/methodiek';
 import { TeamHeader } from '../../components';
@@ -30,17 +30,20 @@ const UITLEG: Partial<Record<string, string>> = {
 };
 
 export default async function TeamAutomatiseringen() {
-  await requireTeam();
+  await requireStaff();
+  const ws = await currentWorkspace();
   const sb = supabaseServer();
+  const { data: wsAccs } = await sb.from('accounts').select('id').eq('workspace_id', ws?.id ?? '');
+  const inWs = (wsAccs ?? []).map((a) => a.id).concat('00000000-0000-0000-0000-000000000000');
   const monthStart = new Date(); monthStart.setDate(1); monthStart.setHours(0, 0, 0, 0);
   const since90 = new Date(Date.now() - 90 * 86400000).toISOString();
   const [{ data: stop }, { data: accounts }, { data: prefs }, { data: log }, { data: feed }, { data: measured }] = await Promise.all([
     sb.from('app_settings').select('value').eq('key', 'automation_stop').maybeSingle(),
-    sb.from('accounts').select('id,naam,automation_enabled,status').eq('status', 'active'),
-    sb.from('account_automation').select('account_id,action_key,enabled'),
-    sb.from('changelog').select('action_type,source,account_id,applied_at').gte('applied_at', monthStart.toISOString()).is('reverted_at', null).limit(10000),
-    sb.from('events').select('*').in('kind', ['auto', 'doorgevoerd', 'teruggedraaid']).order('created_at', { ascending: false }).limit(25),
-    sb.from('changelog').select('action_type,source,verdict,result').gte('applied_at', since90).not('verdict', 'is', null).limit(10000)
+    sb.from('accounts').select('id,naam,automation_enabled,status').eq('status', 'active').eq('workspace_id', ws?.id ?? ''),
+    sb.from('account_automation').select('account_id,action_key,enabled').in('account_id', inWs),
+    sb.from('changelog').select('action_type,source,account_id,applied_at').in('account_id', inWs).gte('applied_at', monthStart.toISOString()).is('reverted_at', null).limit(10000),
+    sb.from('events').select('*').in('account_id', inWs).in('kind', ['auto', 'doorgevoerd', 'teruggedraaid']).order('created_at', { ascending: false }).limit(25),
+    sb.from('changelog').select('action_type,source,verdict,result').in('account_id', inWs).gte('applied_at', since90).not('verdict', 'is', null).limit(10000)
   ]);
   // Wat elke regel oplevert: oordelen na 14 dagen, laatste 90 dagen
   const effect = new Map<string, { n: number; werkt: number; gelijk: number; slechter: number; weinig: number; winst: number }>();

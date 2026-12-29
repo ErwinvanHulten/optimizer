@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { requireTeam } from '@/lib/auth';
+import { requireTeam, currentWorkspace, isStaff } from '@/lib/auth';
 import { supabaseServer } from '@/lib/supabase/server';
 import { eur, num, dateNl } from '@/lib/format';
 import { TeamHeader, scoreClass } from '../components';
@@ -13,19 +13,23 @@ const PRIO: Record<string, number> = { kritiek: 0, hoog: 1, middel: 2, laag: 3 }
 
 export default async function TeamOverview() {
   const me = await requireTeam();
+  const ws = await currentWorkspace();
   const sb = supabaseServer();
+  const { data: wsAccs } = await sb.from('accounts').select('id').eq('workspace_id', ws?.id ?? '');
+  const ids = (wsAccs ?? []).map((a) => a.id);
+  const inWs = ids.length ? ids : ['00000000-0000-0000-0000-000000000000'];
   const monthStart = new Date(); monthStart.setDate(1); monthStart.setHours(0, 0, 0, 0);
 
   const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
   const [{ data: accounts }, { data: cards }, { data: stats }, { data: applied }, { data: lastRun }, { data: feed }, { data: todayEv }, { data: monthEv }] = await Promise.all([
-    sb.from('accounts').select('*').order('naam'),
-    sb.from('action_cards').select('id,account_id,prio,title,impact_value,created_at').eq('status', 'open'),
-    sb.from('campaign_stats').select('account_id,cost30,conv30,value30'),
-    sb.from('changelog').select('id').gte('applied_at', monthStart.toISOString()),
+    sb.from('accounts').select('*').eq('workspace_id', ws?.id ?? '').order('naam'),
+    sb.from('action_cards').select('id,account_id,prio,title,impact_value,created_at').eq('status', 'open').in('account_id', inWs),
+    sb.from('campaign_stats').select('account_id,cost30,conv30,value30').in('account_id', inWs),
+    sb.from('changelog').select('id').gte('applied_at', monthStart.toISOString()).in('account_id', inWs),
     sb.from('runs').select('finished_at,accounts_done').order('started_at', { ascending: false }).limit(1),
-    sb.from('events').select('*').neq('kind', 'check').order('created_at', { ascending: false }).limit(14),
-    sb.from('events').select('kind').gte('created_at', dayStart.toISOString()).limit(5000),
-    sb.from('events').select('amount').gte('created_at', monthStart.toISOString()).not('amount', 'is', null).limit(5000)
+    sb.from('events').select('*').neq('kind', 'check').in('account_id', inWs).order('created_at', { ascending: false }).limit(14),
+    sb.from('events').select('kind').gte('created_at', dayStart.toISOString()).in('account_id', inWs).limit(5000),
+    sb.from('events').select('amount').gte('created_at', monthStart.toISOString()).in('account_id', inWs).not('amount', 'is', null).limit(5000)
   ]);
   const cnt = (kinds: string[]) => (todayEv ?? []).filter((e) => kinds.includes(e.kind)).length;
   const blockedMonth = Math.round((monthEv ?? []).reduce((t, e) => t + Number(e.amount || 0), 0));
@@ -108,7 +112,7 @@ export default async function TeamOverview() {
           <div style={{ flex: '999 1 680px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <h2 style={{ fontSize: 20 }}>Klanten op prioriteit</h2>
             {rows.length === 0 ? (
-              <div className="card">Nog geen accounts. <Link href="/team/accounts/new">Voeg je eerste account toe</Link>.</div>
+              <div className="card">Nog geen accounts. {isStaff(me) ? <Link href="/team/accounts/new">Voeg je eerste account toe</Link> : 'Je Google Ads account koppel je straks in een paar stappen'}.</div>
             ) : (
               <div className="scroll">
                 <table className="t">
