@@ -6,7 +6,7 @@ import { autoOn } from '@/lib/methodiek';
 
 export const dynamic = 'force-dynamic';
 
-// PPC OS: werkelijk binnen 20% van het target is gezond, 30 conversies nodig voor tROAS, stappen van 5 tot 10%, niet tijdens de leerfase
+// werkelijk binnen 20% van het target is gezond, 30 conversies nodig voor tROAS, stappen van 5 tot 10%, niet tijdens de leerfase
 const MARGIN = 0.2, MIN_CONV = 30;
 
 export default async function Biedstrategie({ params }: { params: { id: string } }) {

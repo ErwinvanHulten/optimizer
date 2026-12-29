@@ -1,9 +1,9 @@
 // Maandelijkse checklist: alles wat de API niet (volledig) kan controleren.
-export type ChecklistItem = { key: string; label: string; hint: string; sop?: string };
+export type ChecklistItem = { key: string; label: string; hint: string };
 
 export const CHECKLIST: ChecklistItem[] = [
-  { key: 'auto_assets', label: 'Automatische assets op accountniveau uit', hint: 'Assets > Koppelingen > Automatische assets op accountniveau. Alles uit behalve winkelreviews en langere koppen.', sop: 'Automated Assets Control Guidelines' },
-  { key: 'auto_apply', label: 'Automatisch toepassen van aanbevelingen uit', hint: 'Aanbevelingen > Automatisch toepassen. Alleen geoptimaliseerde advertentierotatie mag aan.', sop: 'Google Recommendations Management Guidelines' },
+  { key: 'auto_assets', label: 'Automatische assets op accountniveau uit', hint: 'Assets > Koppelingen > Automatische assets op accountniveau. Alles uit behalve winkelreviews en langere koppen.' },
+  { key: 'auto_apply', label: 'Automatisch toepassen van aanbevelingen uit', hint: 'Aanbevelingen > Automatisch toepassen. Alleen geoptimaliseerde advertentierotatie mag aan.' },
   { key: 'change_history', label: 'Wijzigingsgeschiedenis nagelopen', hint: 'Filter op bron "Automatisch toegepaste aanbeveling" en "Systeem". Draai terug wat niet in de strategie past.' },
   { key: 'recommendations', label: 'Aanbevelingenpagina beoordeeld', hint: 'Negeer wat niet past, pas toe wat wel past.' },
   { key: 'ai_max_brand', label: 'AI Max: merkinstelling en URL uitsluitingen gecontroleerd', hint: 'Merkzoekopdrachten op "unbranded only" of gecontroleerd, nooit op alle relevante zoekopdrachten.' },

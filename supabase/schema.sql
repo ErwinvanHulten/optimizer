@@ -529,3 +529,5 @@ drop policy if exists p_str_read on public.search_term_reviews;
 create policy p_str_read on public.search_term_reviews for select using (public.can_see_account(account_id));
 drop policy if exists p_str_write on public.search_term_reviews;
 create policy p_str_write on public.search_term_reviews for all using (public.is_team()) with check (public.is_team());
+-- Fase 11: verwijzingen naar werkwijzen uit bestaande taken halen
+update public.action_cards set sop_ref = null, sop_url = null where sop_ref is not null or sop_url is not null;

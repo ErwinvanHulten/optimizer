@@ -1,5 +1,4 @@
-// Conversie verificatie en funnel, volgens PPC OS (Conversion Action Reference, Conversion Tracking Setup Checklist,
-// SOP Optimize Cart and Checkout Flow). Teksten in eigen woorden.
+// Conversie verificatie en funnel. Teksten in eigen woorden.
 import type { CardDraft } from './index';
 import { MICRO, LEAD, type ConvDetail, type Funnel } from '../conversions';
 
@@ -13,7 +12,7 @@ export const FUNNEL_RULES = { cartAbandon: 0.75, cartHigh: 0.85, checkoutAbandon
 export function runConversionChecks(model: 'ecommerce' | 'leadgen', convs: ConvDetail[]): CardDraft[] {
   const out: CardDraft[] = [];
   const primary = convs.filter((c) => c.primary);
-  const base = { detector: 'primary_conversions', module: 'Tracking', sop_ref: 'Conversion Action Reference' } as const;
+  const base = { detector: 'primary_conversions', module: 'Tracking' } as const;
 
   // Primaire actie die is gestopt met meten
   const stopped = primary.filter((c) => c.conv30 >= 5 && c.conv7 === 0);
@@ -154,7 +153,7 @@ const DEV: Record<string, string> = { MOBILE: 'Mobiel', DESKTOP: 'Desktop', TABL
 export function runFunnelChecks(model: 'ecommerce' | 'leadgen', f: Funnel | null, ctx?: FunnelCtx): CardDraft[] {
   if (model !== 'ecommerce' || !f) return [];
   const out: CardDraft[] = [];
-  const base = { detector: 'funnel_leak', module: 'Funnel', sop_ref: 'SOP Optimize Cart and Checkout Flow' } as const;
+  const base = { detector: 'funnel_leak', module: 'Funnel' } as const;
   if (!f.measured.cart || !f.measured.checkout) {
     out.push({
       ...base, fingerprint: 'funnel:unmeasured', prio: 'middel',

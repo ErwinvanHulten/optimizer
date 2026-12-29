@@ -1,7 +1,7 @@
-// Fase 7 checks. Drempels volgens PPC OS:
+// Fase 7 checks. Drempels:
 // - Zoekwoord pauzeren: 100+ klikken, 0 conversies en minimaal 2x target CPA (of 2x orderwaarde) besteed (Keyword Performance Analysis, Q4)
-// - Zoekterm promoten: 2+ conversies, 50+ vertoningen, nog geen zoekwoord, geen merkterm, als exact (SOP Manage PMax Search Term Routing)
-// - Lijsten: Irrelevant en N-gram aan alle campagnes, Merk aan niet merk zoekcampagnes (SOP Build Search Campaign Structure)
+// - Zoekterm promoten: 2+ conversies, 50+ vertoningen, nog geen zoekwoord, geen merkterm, als exact
+// - Lijsten: Irrelevant en N-gram aan alle campagnes, Merk aan niet merk zoekcampagnes
 import type { CardDraft } from './index';
 import type { ExtraData } from '../gads-extra';
 
@@ -56,7 +56,7 @@ export function runExtraChecks(x: ExtraData, ctx: Ctx): CardDraft[] {
       why_team: 'Nieuwe of eerder overgeslagen campagnes hangen niet aan de gedeelde uitsluitingslijsten. Daardoor lopen ze buiten alles wat al is uitgesloten. De lijsten Irrelevant en N-gram horen aan alle zoek, Shopping en PMax campagnes, de merklijst aan alle niet merk zoekcampagnes.',
       change_text: todo.map((l) => `"${l.list}" → ${l.campaigns.map((c) => c.name).join(', ')}`).join('\n'),
       change: { type: 'link_lists', links: todo.map((l) => ({ list: l.list, setRn: l.setRn, campaignIds: l.campaigns.map((c) => c.id) })) },
-      sop_ref: 'SOP Build Search Campaign Structure', impact_value: 0, impact_label: 'Geen gaten in uitsluitingen', confidence: 'hoog'
+      impact_value: 0, impact_label: 'Geen gaten in uitsluitingen', confidence: 'hoog'
     });
   }
 
@@ -72,7 +72,7 @@ export function runExtraChecks(x: ExtraData, ctx: Ctx): CardDraft[] {
         why_team: `Elk zoekwoord heeft minimaal ${EXTRA_RULES.pauseMinClicks} klikken en meer dan ${eur(EXTRA_RULES.pauseRefMultiple * r)} (2x ${ctx.model === 'leadgen' ? 'de target CPA' : 'de gemiddelde orderwaarde'}) besteed in 60 dagen, zonder één conversie. Daarmee is het geen kwestie meer van te weinig data. Bij een lage kwaliteitsscore kun je eerst de advertentie of landingspagina verbeteren, anders pauzeren.`,
         change_text: cand.map((k) => `${k.text} [${k.match.toLowerCase()}] · ${k.campaignName} › ${k.adGroupName} · ${k.clicks} klikken · ${eur(k.cost)}${k.qs ? ` · KS ${k.qs}` : ''}`).join('\n'),
         change: { type: 'pause_keywords', keywords: cand.map((k) => ({ rn: k.rn, text: k.text, match: k.match, campaign: k.campaignName, adGroup: k.adGroupName, cost: Math.round(k.cost), clicks: k.clicks, qs: k.qs })) },
-        sop_ref: 'Keyword Performance Analysis Mental Model', impact_value: Math.round(total / 2), impact_label: `${eur(total / 2)} per maand vrij`, confidence: 'middel'
+      impact_value: Math.round(total / 2), impact_label: `${eur(total / 2)} per maand vrij`, confidence: 'middel'
       });
     }
   }
@@ -95,7 +95,7 @@ export function runExtraChecks(x: ExtraData, ctx: Ctx): CardDraft[] {
       why_team: 'Deze zoektermen hebben minimaal 2 conversies en 50 vertoningen in 60 dagen, en presteren binnen het doel. Als exact zoekwoord in dezelfde advertentiegroep krijgen ze voorrang in de veiling en houd je er grip op.',
       change_text: cand.map((t) => `[${t.term}] → ${t.campaignName} › ${t.adGroupName} · ${Math.round(t.conv * 10) / 10} conv · ${eur(t.cost)}`).join('\n'),
       change: { type: 'add_keywords', terms: cand.map((t) => ({ term: t.term, adGroupRn: t.adGroupRn, adGroup: t.adGroupName, campaign: t.campaignName, conv: Math.round(t.conv * 10) / 10, cost: Math.round(t.cost) })) },
-      sop_ref: 'SOP Analyze Search Term Reports', impact_value: 0, impact_label: 'Meer grip op wat converteert', confidence: 'hoog'
+      impact_value: 0, impact_label: 'Meer grip op wat converteert', confidence: 'hoog'
     });
   }
 
@@ -129,7 +129,7 @@ export function runExtraChecks(x: ExtraData, ctx: Ctx): CardDraft[] {
         why_team: `Je adverteert op ${kws.length === 1 ? 'dit zoekwoord' : 'deze zoekwoorden'}, maar ${kws.length === 1 ? 'hetzelfde woord staat' : 'dezelfde woorden staan'} ook als uitsluiting in het account. Een uitsluiting wint altijd, dus de advertentie verschijnt nooit. Doorvoeren haalt de uitsluiting weg${inList ? '. Let op: een uitsluiting in een lijst geldt voor alle campagnes aan die lijst, dus haal hem alleen weg als hij nergens anders nodig is' : ''}. Was de uitsluiting bewust, pauzeer dan het zoekwoord en wijs deze kaart af.`,
         change_text: kws.slice(0, 20).map((f) => `${f.keyword} · zoekwoord in ${f.campaign} · ${f.neg === f.keyword ? 'zelfde woord' : `door "${f.neg}"`} uitgesloten in ${f.kind === 'shared' ? f.source : 'de campagne zelf'}`).join('\n'),
         change: { type: 'remove_conflicts', items: uniqNeg.map((f) => ({ kind: f.kind, rn: f.rn, campaignRn: f.campaignRn, setRn: f.setRn, text: f.neg, match: f.match, source: f.source })) },
-        sop_ref: 'Negative Keyword Reference', impact_value: 0, impact_label: kws.length === 1 ? 'Zoekwoord weer zichtbaar' : 'Zoekwoorden weer zichtbaar', confidence: 'hoog'
+      impact_value: 0, impact_label: kws.length === 1 ? 'Zoekwoord weer zichtbaar' : 'Zoekwoorden weer zichtbaar', confidence: 'hoog'
       });
     }
   }
@@ -147,7 +147,7 @@ export function runExtraChecks(x: ExtraData, ctx: Ctx): CardDraft[] {
         why_team: `${zombies.length ? `${zombies.length} producten kostten elk meer dan 2x de orderwaarde (${eur(2 * ctx.aov)}) zonder verkoop. ` : ''}${villains.length ? `${villains.length} producten verkopen wel, maar ver onder de helft van break even. ` : ''}Geef ze in de feed een custom label (bijvoorbeeld via een Channable regel) en sluit dat label uit of zet ze in een aparte campagne met een hoger target.`,
         change_text: [...zombies.slice(0, 12).map((p) => `${p.title} (${p.id}) · ${p.clicks} klikken · ${eur(p.cost)} · geen verkoop`), ...villains.slice(0, 8).map((p) => `${p.title} (${p.id}) · ${eur(p.cost)} kosten · ROAS ${(p.value / p.cost).toFixed(1).replace('.', ',')}`)].join('\n'),
         change: { type: 'info', products: [...zombies, ...villains].slice(0, 100).map((p) => ({ id: p.id, title: p.title, cost: Math.round(p.cost), conv: p.conv })) },
-        sop_ref: 'Shopping Campaign Health Checklist', impact_value: Math.round(total), impact_label: `${eur(total)} per maand`, confidence: 'middel'
+      impact_value: Math.round(total), impact_label: `${eur(total)} per maand`, confidence: 'middel'
       });
     }
   }

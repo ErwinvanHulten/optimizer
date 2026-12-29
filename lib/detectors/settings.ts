@@ -1,4 +1,4 @@
-// Standaard checks op instellingen en hygiëne, volgens PPC OS richtlijnen.
+// Standaard checks op instellingen en hygiëne, richtlijnen.
 import type { SettingsData } from '../gads-settings';
 import type { Account, Campaign, CardDraft } from './index';
 import { eur, num, pct } from '../format';
@@ -28,7 +28,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
       title_client: 'Geen advertenties meer in spelletjes en apps',
       why_client: 'Een deel van je budget kan nu naar advertenties in apps gaan, waar vooral per ongeluk wordt geklikt. We sluiten apps uit zodat dat budget naar betere plekken gaat.',
       change_text: 'Account > Inhoud > Uitsluitingen > App categorieën: alle categorieën uitsluiten\nUitzondering alleen bij een app installatie campagne',
-      change: { type: 'exclude_app_categories' }, sop_ref: 'Content Exclusion Guidelines',
+      change: { type: 'exclude_app_categories' },
       impact_value: 0, impact_label: 'Minder verspilling', confidence: 'hoog'
     });
   }
@@ -42,7 +42,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
       title_client: 'Je advertenties weghouden van slechte websites',
       why_client: 'We maken een lijst met websites waar je advertenties niet horen, zodat je budget alleen op goede plekken terechtkomt.',
       change_text: 'Gedeelde bibliotheek > Uitsluitingslijsten > Plaatsingen: lijst aanmaken en op accountniveau koppelen\nBeginnen met geparkeerde domeinen en sites die er alleen voor advertenties zijn',
-      change: { type: 'placement_list' }, sop_ref: 'Placement Performance Reference',
+      change: { type: 'placement_list' },
       impact_value: 0, impact_label: 'Minder verspilling', confidence: 'middel'
     });
   }
@@ -58,7 +58,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
       title_client: 'Niet meer betalen voor je eigen merknaam in Performance Max',
       why_client: 'Mensen die al naar jouw naam zoeken, vinden je toch wel. We zorgen dat Performance Max zich richt op nieuwe klanten.',
       change_text: `Instellingen > Merkuitsluitingen > Specifieke merken uitsluiten (eigen merk + varianten)\n${list(missing.map((c) => c.name))}`,
-      change: { type: 'pmax_brand_exclusion', campaigns: missing.map((c) => c.id) }, sop_ref: 'Brand Separation Reference',
+      change: { type: 'pmax_brand_exclusion', campaigns: missing.map((c) => c.id) },
       impact_value: 0, impact_label: 'Budget naar nieuwe klanten', confidence: 'hoog'
     });
   }
@@ -81,7 +81,6 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
         why_client: 'Een groot deel van deze campagne draait op mensen die al naar je zochten. We zetten je merk apart, zodat je ziet wat de campagne echt aan nieuwe klanten oplevert.',
         change_text: `Merkuitsluiting controleren en aanvullen met varianten en typfouten\nMerk uitsluitingswoorden toevoegen als lijst\nMerk via een eigen zoekcampagne met exacte zoekwoorden`,
         change: { type: 'pmax_brand_share', campaign_id: c.id, share },
-        sop_ref: 'SOP Run PMax Ecommerce Optimization Cycle, zoektermen',
         impact_value: Math.round(brandCost * 0.5), impact_label: brandCost ? `± ${eur(brandCost)} merkkosten / mnd` : 'Zuiverdere cijfers', confidence: 'middel'
       });
     }
@@ -99,7 +98,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
       title_client: 'Je merknaam goedkoop beschermen',
       why_client: 'We zetten een aparte campagne op je eigen naam, zodat je die klanten tegen de laagste prijs binnenhaalt.',
       change_text: `Merkcampagne met exacte zoekwoorden: ${brandTerms.map((t) => `[${t}]`).join(', ')}`,
-      change: { type: 'brand_campaign' }, sop_ref: 'Brand Separation Reference',
+      change: { type: 'brand_campaign' },
       impact_value: 0, impact_label: 'Merk apart en goedkoop', confidence: 'middel'
     });
     if (searchCount > 1 && hasBrandKw && !hasBrandNeg) out.push({
@@ -109,7 +108,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
       title_client: 'Merkverkeer netjes gescheiden houden',
       why_client: 'We zorgen dat zoekopdrachten op je naam alleen via de goedkope merkcampagne lopen.',
       change_text: `Gedeelde lijst "Merk" met brede uitsluitingen: ${brandTerms.join(', ')}\nKoppelen aan alle niet merk zoekcampagnes`,
-      change: { type: 'brand_negatives' }, sop_ref: 'Brand Separation Reference',
+      change: { type: 'brand_negatives' },
       impact_value: 0, impact_label: 'Zuiverdere cijfers', confidence: 'middel'
     });
   }
@@ -123,7 +122,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
     title_client: 'Je zoekbudget alleen voor Google zoeken gebruiken',
     why_client: 'Een deel van je zoekbudget gaat nu naar banners op andere websites. We zetten dat uit, zodat het budget naar mensen gaat die actief zoeken.',
     change_text: `Instellingen > Netwerken > Display Netwerk uit\n${list(disp.map((c) => c.name))}`,
-    change: { type: 'display_off', campaigns: disp.map((c) => c.id) }, sop_ref: 'Search Campaign Settings Guidelines',
+    change: { type: 'display_off', campaigns: disp.map((c) => c.id) },
     impact_value: 0, impact_label: 'Minder verspilling', confidence: 'hoog'
   });
 
@@ -150,7 +149,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
         title_client: 'Stoppen met partnersites die niets opleveren',
         why_client: 'Je advertenties verschijnen ook op zoekmachines van partners van Google. Daar verdien je nu niets aan, dus we zetten het uit.',
         change_text: `${c.name}   Instellingen > Netwerken > Google zoekpartners uit`,
-        change: { type: 'partners_off', campaign_id: c.id }, sop_ref: 'Search Campaign Settings Guidelines',
+        change: { type: 'partners_off', campaign_id: c.id },
         impact_value: Math.round(loss), impact_label: loss ? `+ ${eur(loss)} winst / mnd` : 'Minder verspilling', confidence: p.cost >= 200 ? 'hoog' : 'middel'
       });
     }
@@ -165,7 +164,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
     title_client: 'Alleen adverteren waar je ook levert',
     why_client: 'Je advertenties worden nu ook getoond aan mensen buiten je leveringsgebied. We beperken dat tot mensen die er echt zijn.',
     change_text: `Instellingen > Locaties > Opties: Aanwezigheid\n${list(geo.map((c) => c.name))}`,
-    change: { type: 'geo_presence', campaigns: geo.map((c) => c.id) }, sop_ref: 'SOP Launch Standard Shopping Campaign',
+    change: { type: 'geo_presence', campaigns: geo.map((c) => c.id) },
     impact_value: 0, impact_label: 'Minder verspilling', confidence: 'middel'
   });
 
@@ -183,7 +182,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
     title_client: 'Zelf bepalen wat er in je advertenties staat',
     why_client: 'Google maakt nu zelf teksten en beelden voor je advertenties. We zetten dat uit, zodat alleen goedgekeurde teksten en beelden worden getoond.',
     change_text: auto.map((x) => `${x.c.name}: ${x.on.join(', ')}`).join('\n'),
-    change: { type: 'pmax_automation', campaigns: auto.map((x) => x.c.id) }, sop_ref: 'PMax Configuration Guidelines',
+    change: { type: 'pmax_automation', campaigns: auto.map((x) => x.c.id) },
     impact_value: 0, impact_label: 'Merk onder controle', confidence: 'hoog'
   });
 
@@ -196,7 +195,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
     title_client: 'Controle van een automatische Google functie',
     why_client: 'We controleren of een automatische functie van Google netjes is afgesteld op jouw merk en website.',
     change_text: list(aimax.map((c) => c.name)),
-    change: { type: 'ai_max_check', campaigns: aimax.map((c) => c.id) }, sop_ref: 'Search Campaign Launch Checklist',
+    change: { type: 'ai_max_check', campaigns: aimax.map((c) => c.id) },
     impact_value: 0, impact_label: 'Controle', confidence: 'middel'
   });
 
@@ -210,7 +209,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
       title_client: 'De beste advertenties vaker laten zien',
       why_client: 'We laten Google de advertenties die het best werken vaker tonen.',
       change_text: `Advertentiegroep instellingen > Rotatie: Optimaliseren\n${list(names)}`,
-      change: { type: 'rotation' }, sop_ref: 'Search Campaign Settings Guidelines',
+      change: { type: 'rotation' },
       impact_value: 0, impact_label: 'Betere advertenties', confidence: 'hoog'
     });
   }
@@ -228,7 +227,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
       title_client: 'Grotere en completere advertenties',
       why_client: 'Met extra links en voordelen onder je advertentie val je meer op en klikken mensen sneller door.',
       change_text: short.slice(0, 8).map((x) => `${x.c.name}: ${x.sl} sitelinks, ${x.co} callouts`).join('\n'),
-      change: { type: 'extensions' }, sop_ref: 'Search Campaign Health Checklist',
+      change: { type: 'extensions' },
       impact_value: 0, impact_label: 'Hogere CTR', confidence: 'hoog'
     });
   }
@@ -242,7 +241,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
     title_client: 'Een instelling in je biedstrategie corrigeren',
     why_client: 'Een van je campagnes kan door een instelling niet goed bieden. We lossen dat op.',
     change_text: misconf.map((c) => `${c.name}   ${c.systemStatus}`).join('\n'),
-    change: { type: 'bidding_misconfigured' }, sop_ref: 'Account Health Checklist',
+    change: { type: 'bidding_misconfigured' },
     impact_value: 0, impact_label: 'Campagne kan weer bieden', confidence: 'hoog'
   });
   const longLearn = cs.filter((c) => (i.learningDays.get(c.id) ?? 0) >= 14);
@@ -253,7 +252,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
     title_client: 'Een campagne die niet uit de leerfase komt',
     why_client: 'Een campagne komt niet goed op gang. We kijken waarom en geven hem de rust of data die nodig is.',
     change_text: longLearn.map((c) => `${c.name}: ${i.learningDays.get(c.id)} dagen in leren`).join('\n'),
-    change: { type: 'learning' }, sop_ref: 'Account Health Checklist',
+    change: { type: 'learning' },
     impact_value: 0, impact_label: 'Stabielere prestaties', confidence: 'middel'
   });
 
@@ -265,7 +264,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
     title_client: 'Geen automatische wijzigingen meer door Google',
     why_client: 'Google heeft zelf wijzigingen in je account doorgevoerd. We zetten dat uit, zodat alleen bewuste keuzes worden gemaakt.',
     change_text: 'Aanbevelingen > Automatisch toepassen: alles uit behalve "Geoptimaliseerde advertentierotatie"\nWijzigingsgeschiedenis filteren op "Automatisch toegepaste aanbeveling"',
-    change: { type: 'auto_apply_off' }, sop_ref: 'Google Recommendations Management Guidelines',
+    change: { type: 'auto_apply_off' },
     impact_value: 0, impact_label: 'Controle terug', confidence: 'hoog'
   });
 
@@ -300,7 +299,7 @@ function merchantCards(m: { total: number; notEligible: { id: string; title: str
     why_team: `Deze producten zijn goedgekeurd, maar geen actieve campagne adverteert ze (${Math.round((notAdv.length / total) * 100)}% van de ${total} producten). Dat is geen feedfout. Check of het bewust is: uitverkochte of marge-arme producten mogen eruit, bestsellers niet. Meestal staan ze uitgesloten in een productgroep, in een gepauzeerde campagne of buiten de PMax assetgroepen.`,
     change_text: `Voorbeelden:\n${notAdv.slice(0, 12).map((p) => `· ${p.title}${p.id ? ` (${p.id})` : ''}`).join('\n')}${notAdv.length > 12 ? `\n· en nog ${notAdv.length - 12}` : ''}`,
     change: { type: 'merchant_coverage', count: notAdv.length, sample: notAdv.slice(0, 50).map((p) => ({ id: p.id, title: p.title })) },
-    sop_ref: 'Shopping Campaign Health Checklist', impact_value: 0, impact_label: 'Meer producten in beeld', confidence: 'middel'
+      impact_value: 0, impact_label: 'Meer producten in beeld', confidence: 'middel'
   });
 
   if (bad.length) {
@@ -320,7 +319,7 @@ function merchantCards(m: { total: number; notEligible: { id: string; title: str
       why_team: `Houd maximaal 5% afgekeurde producten aan. ${share > 0.05 ? 'Dat zit je nu boven.' : 'Dat zit je nu onder, maar elk afgekeurd product is gemiste omzet.'} Per oorzaak staat hieronder wat je moet doen, met voorbeelden.`,
       change_text: sorted.map((g) => `${g.items.length}x  ${g.label}\n     Oplossing: ${g.fix}\n     Bijvoorbeeld: ${g.items.slice(0, 3).map((p) => p.title || p.id).join(' · ')}`).join('\n\n'),
       change: { type: 'merchant', count: bad.length, groups: sorted.map((g) => ({ label: g.label, fix: g.fix, count: g.items.length, sample: g.items.slice(0, 10).map((p) => ({ id: p.id, title: p.title })) })) },
-      sop_ref: 'Merchant Center Reference', impact_value: 0, impact_label: 'Producten weer zichtbaar', confidence: 'hoog'
+      impact_value: 0, impact_label: 'Producten weer zichtbaar', confidence: 'hoog'
     });
   }
   return cards;

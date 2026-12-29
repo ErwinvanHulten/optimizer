@@ -1,4 +1,4 @@
-// Detectoren: vaste regels in code, gebaseerd op de PPC OS SOP's en checklists.
+// Detectoren: vaste regels in code.
 // Geen AI in deze laag: elke kaart is na te rekenen uit de data.
 
 import type { CampaignRow, DailyRow, SearchTermRow, ConversionActionRow } from '../gads';
@@ -19,9 +19,8 @@ export type CardDraft = {
   prio: 'kritiek' | 'hoog' | 'middel' | 'laag';
   campaign_id?: string; campaign_name?: string;
   title: string; why_team: string; title_client?: string; why_client?: string;
-  change_text?: string; change?: unknown; sop_ref: string;
+  change_text?: string; change?: unknown;
   impact_value: number; impact_label: string; confidence: 'hoog' | 'middel' | 'laag';
-  sop_url?: string;
 };
 
 export type DetectorInput = {
@@ -38,7 +37,7 @@ export const RULES = {
   budgetLostIsMin: 0.10,          // ontvanger verliest minstens 10% vertoningen door budget
   receiverMinConv: 15,            // ontvanger heeft genoeg data
   donorMinCost: 300,              // donor heeft in 30 dagen minstens zoveel uitgegeven
-  donorShare: 0.25,               // max 25% van donorbudget weghalen (SOP: 20 tot 30%)
+  donorShare: 0.25,               // max 25% van donorbudget weghalen (gebruikelijk 20 tot 30%)
   receiverStepCap: 0.30,          // ontvanger max x1,3 per stap
   marginalRoasFactor: 0.6,        // extra budget renteert lager dan het gemiddelde
   termCostFactor: 2,              // zoekterm kost 2x referentie CPA zonder conversie
@@ -86,7 +85,7 @@ function budgetReallocation({ account, campaigns }: DetectorInput): CardDraft[] 
         title_client: 'Meer budget voor een campagne die winst maakt',
         why_client: `Deze campagne levert meer op dan hij kost, maar mist verkopen omdat het budget op is. Met ${eur(extra)} per dag extra verwachten we ${eur(profit)} extra winst per maand.`,
         change_text: `${r.name}   budget ${eur(r.budget_daily)} → ${eur(r.budget_daily + extra)} per dag · ${pct(r.budget_lost_is)} verloren door budget`,
-        change: { type: 'info' }, sop_ref: 'SOP Handle Budget Limited Campaigns, stap 3',
+        change: { type: 'info' },
         impact_value: Math.round(profit), impact_label: `+ ${eur(profit)} winst / mnd`, confidence: r.conv30 >= 30 ? 'middel' : 'laag'
       }];
     }
@@ -106,7 +105,6 @@ function budgetReallocation({ account, campaigns }: DetectorInput): CardDraft[] 
       why_client: `Een campagne levert minder op dan je winstgrens, terwijl een andere campagne goed verkoopt maar te weinig budget heeft. We verschuiven ${eur(shift)} per dag naar de campagne die wel winst maakt.`,
       change_text: `${d.name}   budget ${eur(d.budget_daily)} → ${eur(d.budget_daily - shift)} per dag\n${r.name}   budget ${eur(r.budget_daily)} → ${eur(r.budget_daily + shift)} per dag (x${num((r.budget_daily + shift) / r.budget_daily)})`,
       change: { type: 'budget_shift', from: d.campaign_id, to: r.campaign_id, amount: shift },
-      sop_ref: 'SOP Handle Budget Limited Campaigns, stap 3',
       impact_value: Math.round(profit), impact_label: `+ ${eur(profit)} winst / mnd`,
       confidence: r.conv30 >= 30 ? 'hoog' : 'middel'
     }];
@@ -133,14 +131,13 @@ function budgetReallocation({ account, campaigns }: DetectorInput): CardDraft[] 
     why_client: `We verschuiven ${eur(shift)} per dag naar de campagne die aanvragen onder je doelprijs oplevert.`,
     change_text: `${d.name}   budget ${eur(d.budget_daily)} → ${eur(d.budget_daily - shift)} per dag\n${r.name}   budget ${eur(r.budget_daily)} → ${eur(r.budget_daily + shift)} per dag`,
     change: { type: 'budget_shift', from: d.campaign_id, to: r.campaign_id, amount: shift },
-    sop_ref: 'SOP Handle Budget Limited Campaigns, stap 3',
     impact_value: Math.round(leads * target), impact_label: `+ ${num(leads, 0)} leads / mnd`,
     confidence: r.conv30 >= 30 ? 'hoog' : 'middel'
   }];
 }
 
 // 2. N-gram analyse: woordcombinaties die geld kosten zonder conversie -------
-// Volgens PPC OS: uitsluiten op prestaties via N-grams als woordgroep, nooit op een losse zoekterm.
+// Volgens uitsluiten op prestaties via N-grams als woordgroep, nooit op een losse zoekterm.
 const STOP = new Set(['de', 'het', 'een', 'en', 'of', 'voor', 'van', 'in', 'met', 'op', 'te', 'aan', 'bij', 'naar', 'om', 'tot', 'uit', 'je', 'jouw', 'mijn', 'die', 'dat', 'is', 'the', 'for', 'and', 'to', 'a', 'of', 'in', 'der', 'die', 'das', 'und', 'mit', 'für']);
 function ngrams(term: string) {
   const w = term.split(/\s+/).filter(Boolean);
@@ -154,7 +151,7 @@ function ngrams(term: string) {
 }
 
 function ngramWaste({ account, campaigns, searchTerms, negatives, keywords, brandTerms = [], keepNgrams = [] }: DetectorInput): CardDraft[] {
-  // Drempel volgens PPC OS: CPA accounts 2x target CPA, ROAS accounts 2x gemiddelde orderwaarde, zonder conversies
+  // Drempel volgens CPA accounts 2x target CPA, ROAS accounts 2x gemiddelde orderwaarde, zonder conversies
   const totConv = campaigns.reduce((s, c) => s + c.conv30, 0);
   const totValue = campaigns.reduce((s, c) => s + c.value30, 0);
   const totCost = campaigns.reduce((s, c) => s + c.cost30, 0);
@@ -212,7 +209,6 @@ function ngramWaste({ account, campaigns, searchTerms, negatives, keywords, bran
     why_client: `Zoekopdrachten met bepaalde woorden kostten de afgelopen maand samen ${eur(total)} zonder verkoop of aanvraag. We sluiten die woorden uit, zodat het budget naar betere zoekopdrachten gaat.`,
     change_text: `Gedeelde lijst "Niet converterend (N-gram)", matchtype woordgroep, koppelen aan alle zoek, Shopping en PMax campagnes\n${chosen.map(([g, v]) => `"${g}"   ${eur(v.cost)} · ${v.terms.length} zoektermen`).join('\n')}`,
     change: { type: 'ngram_negatives', match: 'PHRASE', list: 'Niet converterend (N-gram)', ngrams: chosen.map(([g, v]) => ({ ngram: g, cost: Math.round(v.cost * 100) / 100, clicks: v.terms.reduce((t, x) => t + (terms.get(x)?.clicks ?? 0), 0), terms: v.terms.map((x) => ({ term: x, cost: Math.round((terms.get(x)?.cost ?? 0) * 100) / 100, clicks: terms.get(x)?.clicks ?? 0 })).sort((a, b) => b.cost - a.cost).slice(0, 25), termCount: v.terms.length })) },
-    sop_ref: 'SOP Run N-gram Analysis',
     impact_value: Math.round(saving), impact_label: `+ ${eur(saving)} winst / mnd`,
     confidence: 'hoog'
   }];
@@ -234,7 +230,6 @@ function targetGaps({ account, campaigns }: DetectorInput): CardDraft[] {
         title_client: 'Niet meer bieden op verkopen die geld kosten', why_client: 'Het doel van deze campagne stond lager dan je winstgrens. We zetten het stap voor stap op een niveau waarop elke verkoop iets oplevert.',
         change_text: `${c.name}   doel ROAS ${pct(c.target_roas)} → ${pct(next)} · break-even ${pct(be)}`,
         change: { type: 'troas', campaign_id: c.campaign_id, from: c.target_roas, to: next, exact: true },
-        sop_ref: 'SOP Handle Budget Limited Campaigns, stap 4',
         impact_value: Math.max(0, Math.round(-(profitOf(c.value30, c.cost30, account) ?? 0) * 0.3)), impact_label: 'Geen verkopen meer onder de winstgrens', confidence: 'hoog'
       });
     } else if (!c.target_roas && be && /MAXIMIZE_CONVERSION_VALUE/.test(String(c.bidding)) && c.conv30 >= 15 && roas(c.value30, c.cost30) < be) {
@@ -249,7 +244,6 @@ function targetGaps({ account, campaigns }: DetectorInput): CardDraft[] {
         title_client: 'Een winstgrens instellen voor deze campagne', why_client: 'Deze campagne had geen ondergrens voor rendement. We stellen er een in, zodat Google gerichter kiest welke verkopen het waard zijn.',
         change_text: `${c.name}   zonder doel → doel ROAS ${pct(next)} · break-even ${pct(be)}`,
         change: { type: 'troas', campaign_id: c.campaign_id, from: null, to: next, set_new: true },
-        sop_ref: 'SOP Handle Budget Limited Campaigns, stap 4',
         impact_value: Math.max(0, Math.round(-(profitOf(c.value30, c.cost30, account) ?? 0) * 0.3)), impact_label: 'Minder verlies, minder volume', confidence: 'middel'
       });
     } else if (be && account.model === 'ecommerce' && /^(MAXIMIZE_CONVERSIONS|TARGET_CPA)$/.test(String(c.bidding)) && c.conv30 >= 15 && c.value30 > 0) {
@@ -259,7 +253,7 @@ function targetGaps({ account, campaigns }: DetectorInput): CardDraft[] {
         title: `${c.name} biedt op aantal verkopen, niet op omzet`,
         why_team: `Deze campagne gebruikt ${String(c.bidding).toLowerCase().replace(/_/g, ' ')}. Google ziet een verkoop van 10 euro dan als even waardevol als een van 500 euro. Met conversiewaarde in de meting (${eur(c.value30)} in 30 dagen) kan de campagne op winst sturen: zet hem op Maximale conversiewaarde, eerst zonder doel en na 2 tot 4 weken met een doel ROAS rond break-even (${pct(be)}).`,
         change_text: `${c.name}   ${String(c.bidding).toLowerCase().replace(/_/g, ' ')} → maximale conversiewaarde`,
-        change: { type: 'info' }, sop_ref: 'Bidding Strategy Reference',
+        change: { type: 'info' },
         impact_value: 0, impact_label: 'Sturen op omzet en winst', confidence: 'middel'
       });
     }
@@ -277,7 +271,6 @@ function targetGaps({ account, campaigns }: DetectorInput): CardDraft[] {
           title_client: 'Strenger sturen op winst', why_client: 'Deze campagne verkoopt nu onder je winstgrens. We laten Google strenger kiezen op welke zoekopdrachten we bieden.',
           change_text: `${c.name}   tROAS ${pct(c.target_roas)} → ${pct(next)} (+10%)`,
           change: { type: 'troas', campaign_id: c.campaign_id, from: c.target_roas, to: next },
-          sop_ref: 'SOP Handle Budget Limited Campaigns, stap 4',
           impact_value: Math.round(c.cost30 * 0.1 * (account.marge ?? 0)), impact_label: 'Minder verlies, minder volume', confidence: 'middel'
         });
       } else if (actual30 > c.target_roas * (1 + RULES.targetGap) && (c.budget_lost_is ?? 0) < RULES.budgetLostIsMin && actual30 > be * 1.3) {
@@ -291,7 +284,6 @@ function targetGaps({ account, campaigns }: DetectorInput): CardDraft[] {
           title_client: 'Meer verkopen uit een campagne die ruim winstgevend is', why_client: 'Deze campagne doet het beter dan nodig. We geven Google iets meer ruimte om extra verkopen te halen, nog steeds boven je winstgrens.',
           change_text: `${c.name}   tROAS ${pct(c.target_roas)} → ${pct(next)} (−10%)`,
           change: { type: 'troas', campaign_id: c.campaign_id, from: c.target_roas, to: next },
-          sop_ref: 'SOP Handle Budget Limited Campaigns, stap 4',
           impact_value: Math.round(gain), impact_label: `+ ${eur(gain)} winst / mnd`, confidence: 'middel'
         });
       }
@@ -308,7 +300,6 @@ function targetGaps({ account, campaigns }: DetectorInput): CardDraft[] {
           title_client: 'Aanvragen goedkoper maken', why_client: 'Aanvragen uit deze campagne zijn duurder dan je doel. We sturen Google bij naar een lagere prijs per aanvraag.',
           change_text: `${c.name}   tCPA ${eur(c.target_cpa)} → ${eur(next)} (−10%)`,
           change: { type: 'tcpa', campaign_id: c.campaign_id, from: c.target_cpa, to: next },
-          sop_ref: 'SOP Handle Budget Limited Campaigns, stap 4',
           impact_value: Math.round((actual - account.target_cpa) * c.conv30 * 0.3), impact_label: 'Lagere prijs per lead', confidence: 'middel'
         });
       }
@@ -331,7 +322,6 @@ function primaryConversions({ conversions }: DetectorInput): CardDraft[] {
     why_client: 'Google telt nu ook dingen als conversie die geen verkoop of aanvraag zijn. We zorgen dat Google alleen stuurt op wat jou echt iets oplevert.',
     change_text: primary.map((c) => `${suspects.includes(c) ? '→ secundair?  ' : 'blijft        '}"${c.name}" (${c.category.toLowerCase()})`).join('\n'),
     change: { type: 'conversions', primary: primary.map((c) => c.resource), suspects: suspects.map((c) => c.resource) },
-    sop_ref: 'Tracking Specialist, module Doelen',
     impact_value: 0, impact_label: 'Zuiverdere sturing', confidence: suspects.length ? 'hoog' : 'middel'
   }];
 }
@@ -365,7 +355,7 @@ function trackingDrop({ daily, dates }: DetectorInput): CardDraft[] {
     title_client: 'We controleren je conversiemeting',
     why_client: 'Er komen sinds twee dagen geen verkopen of aanvragen binnen in Google Ads. We kijken direct of de meting nog goed werkt.',
     change_text: 'Controleren: Google tag / GTM, consent mode, bedankpagina, conversieacties status',
-    change: { type: 'check', what: 'tracking' }, sop_ref: 'Tracking Specialist',
+    change: { type: 'check', what: 'tracking' },
     impact_value: 0, impact_label: 'Direct oppakken', confidence: 'hoog'
   }];
 }
@@ -398,7 +388,7 @@ function noImpressions({ campaigns, daily, dates }: DetectorInput): CardDraft[] 
       title_client: 'We controleren een campagne die stil valt',
       why_client: 'Een van je campagnes werd gisteren niet getoond. We zoeken uit waarom en lossen het op.',
       change_text: '',
-      change: { type: 'check', what: 'delivery', channel: String(c.channel), avgImpr: Math.round(avgImpr), weekCost: Math.round(weekCost) }, sop_ref: 'Account Auditor',
+      change: { type: 'check', what: 'delivery', channel: String(c.channel), avgImpr: Math.round(avgImpr), weekCost: Math.round(weekCost) },
       impact_value: 0, impact_label: 'Direct oppakken', confidence: 'hoog'
     });
   }
@@ -431,7 +421,7 @@ function pacing({ account, campaigns, mtdCost, today }: DetectorInput): CardDraf
       title_client: 'Er blijft budget liggen, en dat is bewust',
       why_client: 'Je advertenties geven deze maand minder uit dan afgesproken. Meer budget zou nu naar advertenties gaan die geen winst opleveren. We bespreken graag hoe we het wel zinvol kunnen inzetten.',
       change_text: campaigns.filter(enabled).slice(0, 8).map((c) => `${c.name} · ${eur(c.cost30 / 30)} per dag besteed van ${eur(c.budget_daily)}${be && c.cost30 > 0 ? ` · ROAS ${num(c.value30 / c.cost30)}` : ''}`).join('\n'),
-      change: { type: 'info' }, sop_ref: 'Budget Auditor, module Pacing',
+      change: { type: 'info' },
       impact_value: 0, impact_label: 'Budget bewust niet ingezet', confidence: 'middel'
     }];
   }
@@ -445,7 +435,6 @@ function pacing({ account, campaigns, mtdCost, today }: DetectorInput): CardDraf
     why_client: over ? 'Je advertenties geven deze maand sneller uit dan afgesproken. We remmen eerst af waar het het minst oplevert.' : 'Er blijft deze maand budget liggen. We zetten het in bij de campagnes die het meeste opleveren.',
     change_text: plan.changes.map((c) => `${c.name}   ${eur(c.from)} → ${eur(c.to)} per dag · ${c.reason}`).join('\n'),
     change: { type: 'pacing', projected, budget: account.budget_maand, be },
-    sop_ref: 'Budget Auditor, module Pacing',
     impact_value: 0, impact_label: over ? 'Binnen budget blijven' : 'Budget benutten waar het rendeert', confidence: 'hoog'
   }];
 }

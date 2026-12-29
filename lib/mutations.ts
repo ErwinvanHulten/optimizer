@@ -241,7 +241,7 @@ export async function execute(key: ActionKey, cid: string, card: Card, dry: bool
     }
 
     case 'create_rsa': {
-      // Eén advertentie per groep (PPC OS): de nieuwe komt erbij, de huidige actieve RSA's gaan op pauze
+      // Eén advertentie per groep: de nieuwe komt erbij, de huidige actieve RSA's gaan op pauze
       const d = card.change ?? {};
       const h = (d.headlines ?? []).map((x: any) => String(x.text ?? x).trim()).filter(Boolean);
       const desc = (d.descriptions ?? []).map((x: any) => String(x.text ?? x).trim()).filter(Boolean);
@@ -272,7 +272,7 @@ export async function execute(key: ActionKey, cid: string, card: Card, dry: bool
     }
 
     case 'create_campaign': {
-      // Nieuwe zoekcampagne volgens PPC OS: gepauzeerd, alleen Google zoeken, locatie op aanwezigheid, zonder target starten,
+      // Nieuwe zoekcampagne volgens gepauzeerd, alleen Google zoeken, locatie op aanwezigheid, zonder target starten,
       // woordgroep en exact zolang er geen data is, uitsluitingslijsten gekoppeld. Gaat er iets mis, dan wordt alles weer verwijderd.
       const p = card.change ?? {};
       const groups: { name: string; finalUrl: string; keywords: string[]; rsa?: any }[] = p.adGroups ?? [];

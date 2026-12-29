@@ -6,7 +6,6 @@ import {
 import { runDetectors, scoreFrom, type Account, type Campaign } from './detectors';
 import { runSettingsChecks } from './detectors/settings';
 import { getSettings } from './gads-settings';
-import { methodiekFor } from './methodiek';
 import { breakEvenRoas } from './profit';
 import { updateProductLabels } from './products';
 import { reviewSearchTerms } from './term-review';
@@ -187,7 +186,7 @@ export async function runAccount(accountId: string, trigger: 'nacht' | 'handmati
         title: `${weakGroups.length} advertentiegroep${weakGroups.length === 1 ? '' : 'en'} met een zwakke of geen advertentie`,
         why_team: 'Advertenties met sterkte Slecht of Gemiddeld krijgen minder vertoningen en betalen meer per klik. Open de tab Teksten: Claude schrijft een nieuwe advertentie vanuit de website, jij controleert en plaatst.',
         change_text: weakGroups.slice(0, 15).map((g) => `${g.campaignName} › ${g.name} · ${g.strength === 'GEEN' ? 'geen advertentie' : g.strength.toLowerCase()} · € ${Math.round(g.cost30)} in 30 dagen`).join('\n'),
-        change: { type: 'info' }, sop_ref: 'SOP Write Compelling RSAs', impact_value: 0, impact_label: 'Betere advertentiesterkte', confidence: 'middel' as const
+        change: { type: 'info' }, impact_value: 0, impact_label: 'Betere advertentiesterkte', confidence: 'middel' as const
       }] : []),
       ...(extra ? runExtraChecks(extra, {
         model, brandTerms,
@@ -196,7 +195,7 @@ export async function runAccount(accountId: string, trigger: 'nacht' | 'handmati
         targetCpa: acc.target_cpa != null ? Number(acc.target_cpa) : null,
         breakEven: breakEvenRoas(acc)
       }) : [])
-    ].map((d) => ({ ...d, sop_url: d.sop_url ?? methodiekFor(d.detector)?.url ?? null }));
+    ];
 
     // Nieuwe zoektermen dagelijks op relevantie beoordelen
     try {
