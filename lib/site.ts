@@ -1,3 +1,7 @@
+import http from 'node:http';
+import https from 'node:https';
+import zlib from 'node:zlib';
+
 // Website uitlezen voor de schrijflaag: homepage plus een handvol belangrijke pagina's, alleen zichtbare tekst.
 const SKIP = /\/(cart|winkelwagen|checkout|afrekenen|account|mijn-account|login|inloggen|wp-admin|wp-json|feed|tag|author|page\/\d+)|\.(jpg|jpeg|png|gif|webp|svg|pdf|zip|xml|css|js)(\?|$)|[?&](add-to-cart|orderby|filter_|s=)/i;
 const PREFER = /(over|about|contact|verzend|levering|retour|garantie|service|faq|veelgestelde|categorie|collectie|product-categorie|shop|winkel|diensten|aanbod)/i;
@@ -16,29 +20,66 @@ function clean(html: string) {
   return { title, text: lines.join('\n') };
 }
 
-const HEADERS = {
+const HEADERS: Record<string, string> = {
   'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
   accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-  'accept-language': 'nl-NL,nl;q=0.9,en;q=0.7',
-  'cache-control': 'no-cache'
+  'accept-language': 'nl-NL,nl;q=0.9,en;q=0.7'
 };
+
+// Gewone HTTP/1.1 verbinding. Sommige servers breken HTTP/2 verzoeken van servers af (ERR_HTTP2_STREAM_ERROR).
+function get11(url: string, timeoutMs: number, hops = 5): Promise<{ status: number; type: string; html: string; finalUrl: string }> {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const lib = u.protocol === 'http:' ? http : https;
+    const req = lib.request(u, { method: 'GET', headers: { ...HEADERS, 'accept-encoding': 'gzip, deflate, br', connection: 'close' }, timeout: timeoutMs }, (res) => {
+      const status = res.statusCode ?? 0;
+      if (status >= 300 && status < 400 && res.headers.location && hops > 0) {
+        res.resume();
+        resolve(get11(new URL(res.headers.location, u).toString(), timeoutMs, hops - 1));
+        return;
+      }
+      const enc = String(res.headers['content-encoding'] ?? '');
+      const stream = enc.includes('br') ? res.pipe(zlib.createBrotliDecompress()) : enc.includes('gzip') ? res.pipe(zlib.createGunzip()) : enc.includes('deflate') ? res.pipe(zlib.createInflate()) : res;
+      const chunks: Buffer[] = []; let size = 0;
+      stream.on('data', (c: Buffer) => { size += c.length; if (size < 4_000_000) chunks.push(c); });
+      stream.on('end', () => resolve({ status, type: String(res.headers['content-type'] ?? ''), html: Buffer.concat(chunks).toString('utf8'), finalUrl: url }));
+      stream.on('error', reject);
+    });
+    req.on('timeout', () => req.destroy(Object.assign(new Error('timeout'), { name: 'AbortError' })));
+    req.on('error', reject);
+    req.end();
+  });
+}
 
 type Got = { html: string; finalUrl: string } | { error: string };
 
+function judge(status: number, type: string, html: string, finalUrl: string): Got {
+  if (status < 200 || status >= 300) return { error: `HTTP ${status}${status === 403 || status === 429 ? ' (de server blokkeert verzoeken van buitenaf, mogelijk een beveiligingsplugin of firewall)' : ''}` };
+  if (type && !type.includes('html') && !html.trimStart().startsWith('<')) return { error: `Geen webpagina maar ${type}` };
+  if (/cf-browser-verification|challenge-platform|Just a moment\.\.\./i.test(html)) return { error: 'De site toont een botcontrole (bijvoorbeeld Cloudflare)' };
+  return { html, finalUrl };
+}
+
 async function get(url: string, timeoutMs = 20000): Promise<Got> {
+  let first = '';
+  try {
+    const r = await get11(url, timeoutMs);
+    const g = judge(r.status, r.type, r.html, r.finalUrl);
+    if (!('error' in g)) return g;
+    first = g.error;
+  } catch (e) {
+    const err = e as Error & { code?: string };
+    first = err.name === 'AbortError' ? `Geen antwoord binnen ${timeoutMs / 1000} seconden` : (err.code ?? err.message);
+  }
+  // Tweede poging via fetch
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetch(url, { signal: ctrl.signal, headers: HEADERS, redirect: 'follow', cache: 'no-store' });
-    const type = res.headers.get('content-type') ?? '';
-    if (!res.ok) return { error: `HTTP ${res.status}${res.status === 403 || res.status === 429 ? ' (de server blokkeert verzoeken van buitenaf, mogelijk een beveiligingsplugin of firewall)' : ''}` };
-    const html = await res.text();
-    if (type && !type.includes('html') && !html.trimStart().startsWith('<')) return { error: `Geen webpagina maar ${type}` };
-    if (/cf-browser-verification|challenge-platform|Just a moment\.\.\./i.test(html)) return { error: 'De site toont een botcontrole (bijvoorbeeld Cloudflare)' };
-    return { html, finalUrl: res.url || url };
+    return judge(res.status, res.headers.get('content-type') ?? '', await res.text(), res.url || url);
   } catch (e) {
     const err = e as Error & { cause?: { code?: string } };
-    return { error: err.name === 'AbortError' ? `Geen antwoord binnen ${timeoutMs / 1000} seconden` : `${err.cause?.code ?? err.message}` };
+    return { error: `${first} / ${err.name === 'AbortError' ? 'geen antwoord' : (err.cause?.code ?? err.message)}` };
   } finally { clearTimeout(t); }
 }
 
