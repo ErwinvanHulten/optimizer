@@ -26,7 +26,8 @@ async function loadProfile(accountId: string): Promise<Profile & { website: stri
 async function pagesFor(accountId: string, website: string, force = false): Promise<Page[]> {
   const sb = supabaseAdmin();
   const { data } = await sb.from('site_snapshots').select('*').eq('account_id', accountId).maybeSingle();
-  const fresh = data && data.url === website && Date.now() - new Date(data.fetched_at).getTime() < 7 * 86400000;
+  const textLen = Array.isArray(data?.pages) ? (data!.pages as Page[]).reduce((t, p) => t + (p.text?.length ?? 0), 0) : 0;
+  const fresh = data && data.url === website && textLen >= 300 && Date.now() - new Date(data.fetched_at).getTime() < 7 * 86400000;
   if (fresh && !force && Array.isArray(data.pages) && data.pages.length) return data.pages as Page[];
   // Bewust geplakte tekst niet overschrijven
   if (data?.url === website && Array.isArray(data.pages) && data.pages.some((p: any) => p.url === 'handmatig') && !force) return data.pages as Page[];

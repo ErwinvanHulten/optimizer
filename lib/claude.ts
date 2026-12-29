@@ -4,20 +4,47 @@ import { quoteFound, type Page } from './site';
 
 const MODEL = () => process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';
 
-async function ask(system: string, user: string, maxTokens = 4000): Promise<any> {
+async function call(system: string, messages: { role: string; content: string }[], maxTokens: number) {
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) throw new Error('ANTHROPIC_API_KEY ontbreekt in Vercel. Zonder sleutel kan Claude geen teksten schrijven.');
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: MODEL(), max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }] })
+    body: JSON.stringify({ model: MODEL(), max_tokens: maxTokens, system, messages })
   });
   const data = await res.json();
   if (!res.ok) throw new Error(`Claude gaf een fout: ${data?.error?.message ?? res.status}`);
-  const text = (data.content ?? []).map((c: any) => c.text ?? '').join('');
-  const s = text.indexOf('{'), e = text.lastIndexOf('}');
-  if (s < 0 || e < 0) throw new Error('Claude gaf geen bruikbaar antwoord terug');
-  return JSON.parse(text.slice(s, e + 1));
+  return { text: (data.content ?? []).filter((c: any) => c.type === 'text').map((c: any) => c.text ?? '').join(''), stop: String(data.stop_reason ?? '') };
+}
+
+function extractJson(text: string): any | null {
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const body = fenced ? fenced[1] : text;
+  const s = body.indexOf('{'), e = body.lastIndexOf('}');
+  if (s < 0 || e <= s) return null;
+  try { return JSON.parse(body.slice(s, e + 1)); } catch { return null; }
+}
+
+async function ask(system: string, user: string, maxTokens = 4000): Promise<any> {
+  const first = await call(system, [{ role: 'user', content: user }], maxTokens);
+  const parsed = extractJson(first.text);
+  if (parsed) return parsed;
+  // Tweede poging: vraag uitsluitend om de JSON, met meer ruimte als het antwoord werd afgekapt
+  const second = await call(system, [
+    { role: 'user', content: user },
+    { role: 'assistant', content: first.text || '(geen tekst)' },
+    { role: 'user', content: 'Geef nu uitsluitend de gevraagde JSON terug, zonder uitleg ervoor of erna. Ontbreekt informatie, laat dat veld dan leeg.' }
+  ], first.stop === 'max_tokens' ? maxTokens * 2 : maxTokens);
+  const again = extractJson(second.text);
+  if (again) return again;
+  const said = (second.text || first.text).replace(/\s+/g, ' ').trim().slice(0, 240);
+  throw new Error(`Claude gaf geen bruikbaar antwoord terug${first.stop === 'max_tokens' ? ' (antwoord afgekapt)' : ''}. Claude zei: "${said || 'niets'}"`);
+}
+
+// De website moet genoeg tekst hebben, anders heeft Claude niets om op te bouwen
+function needText(pages: Page[]) {
+  const total = pages.reduce((t, p) => t + (p.text?.length ?? 0), 0);
+  if (total < 300) throw new Error(`De website leverde vrijwel geen tekst op (${pages.length} pagina's, ${total} tekens). Waarschijnlijk wordt de inhoud met JavaScript geladen. Plak de tekst zelf bij Bedrijfsprofiel, onder "Website lukt niet?".`);
 }
 
 const RULES = `Schrijfregels, zonder uitzondering:
@@ -26,7 +53,7 @@ const RULES = `Schrijfregels, zonder uitzondering:
 3. Schrijf vanuit de klant, niet als "kijk ons". Spreek de zoeker aan met je of jouw. Over het bedrijf zelf schrijf je in de wij vorm, nooit ik.
 4. Geen streepjes of gedachtestreepjes, geen uitroeptekens in koppen, geen hoofdletters voor nadruk, geen bronvermelding in de tekst.
 5. Geen spreekwoorden of clichés. Concreet en specifiek, geen loze woorden als beste, kwaliteit of toonaangevend zonder onderbouwing.
-6. Schrijf in de opgegeven taal. Antwoord uitsluitend met geldige JSON.`;
+6. Schrijf in de opgegeven taal. Antwoord uitsluitend met geldige JSON, zonder uitleg en zonder codeblok.`;
 
 const site = (pages: Page[], max = 26000) => {
   let out = '', i = 0;
@@ -61,6 +88,7 @@ const profileText = (p: Profile) => `Website: ${p.website}\nOmschrijving: ${p.de
 
 // 1. Profiel voorstellen uit de website
 export async function suggestProfile(pages: Page[], language = 'nl') {
+  needText(pages);
   const r = await ask(`Je bent een ervaren Google Ads specialist bij een Nederlands bureau. ${RULES}`,
 `Lees de website en stel een bedrijfsprofiel voor. Taal: ${language}.
 Geef JSON: {"description": "2 zinnen wat het bedrijf verkoopt of aanbiedt", "audience": "1 tot 2 zinnen wie de klanten zijn, alleen als dat uit de site blijkt", "usps": [{"text": "korte USP", "bron": "letterlijk citaat"}], "highlights": [{"text": "max 25 tekens, bijvoorbeeld Gratis verzending vanaf 50 euro", "bron": "letterlijk citaat"}]}
@@ -76,6 +104,7 @@ WEBSITE:${site(pages)}`, 2500);
 
 // 2. Responsive search ad: 12 koppen, 4 beschrijvingen, paden
 export async function writeRsa(pages: Page[], profile: Profile, adGroup: { name: string; keywords: string[]; finalUrl: string }, language = 'nl') {
+  needText(pages);
   const landing = pages.find((p) => p.url.replace(/\/$/, '') === adGroup.finalUrl.replace(/\/$/, ''));
   const r = await ask(`Je bent een ervaren Google Ads copywriter bij een Nederlands bureau. ${RULES}`,
 `Schrijf één responsive search ad voor deze advertentiegroep. Taal: ${language}.
@@ -105,6 +134,7 @@ REST VAN DE WEBSITE:${site(pages.filter((p) => p !== landing), 18000)}`, 3500);
 
 // 3. Sitelinks en callouts
 export async function writeExtensions(pages: Page[], profile: Profile, language = 'nl') {
+  needText(pages);
   const urls = pages.map((p) => `${p.url} (${p.title})`).join('\n');
   const r = await ask(`Je bent een ervaren Google Ads specialist bij een Nederlands bureau. ${RULES}`,
 `Schrijf extensies voor het hele account. Taal: ${language}.
@@ -131,6 +161,7 @@ WEBSITE:${site(pages)}`, 3000);
 
 // 4. Plan voor een nieuwe zoekcampagne: advertentiegroepen op thema, zoekwoorden, landingspagina
 export async function planSearchCampaign(pages: Page[], profile: Profile, brandTerms: string[], language = 'nl') {
+  needText(pages);
   const urls = pages.map((p) => `${p.url} (${p.title})`).join('\n');
   const r = await ask(`Je bent een ervaren Google Ads specialist die werkt volgens een vaste methodiek. ${RULES}`,
 `Stel een structuur voor voor één nieuwe zoekcampagne zonder merktermen (merk: ${brandTerms.join(', ') || 'onbekend'}). Taal: ${language}.
