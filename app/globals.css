@@ -346,3 +346,13 @@ body{background:var(--bg);line-height:1.5;-webkit-font-smoothing:antialiased}
 .hl-row{display:flex;gap:6px;align-items:flex-start}
 .hl-row .w-item{flex:1;min-width:0;margin-bottom:0}
 .hl-row select{font:inherit;font-size:13px;min-height:38px;margin-top:4px;border:1px solid var(--line2);border-radius:8px;padding:0 8px;background:#fff;color:var(--navy)}
+/* Fix: klantwisselaar binnen de zijbalk, getallen in het midden, verwijderen */
+.side{overflow-x:hidden}
+.sw-pop{width:100%;left:0;right:0}
+.side-count,.tab-count{line-height:1;padding-top:3px;font-variant-numeric:tabular-nums}
+.side-count{height:20px;min-width:20px;padding-left:6px;padding-right:6px}
+.danger{border-color:#f0b4ae;display:flex;flex-direction:column;gap:12px}
+.danger-confirm{display:flex;flex-direction:column;gap:8px}
+.danger-confirm input{font:inherit;min-height:36px;border:1px solid var(--line2);border-radius:8px;padding:0 10px;min-width:240px}
+.btn.danger-btn{background:var(--red);color:#fff}
+.btn.danger-btn:disabled{opacity:.45;cursor:not-allowed}

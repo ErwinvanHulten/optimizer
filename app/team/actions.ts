@@ -380,3 +380,20 @@ export async function setStopInline(on: boolean): Promise<InlineResult> {
     return { ok: true, message: on ? 'Noodstop staat aan: er wordt niets automatisch doorgevoerd' : 'Automatisering draait weer' };
   } catch (e) { return fail(e); }
 }
+
+// Klant verwijderen uit de Optimizer. Alleen beheerders, met de naam als bevestiging.
+// Het Google Ads account en de koppeling in de MCC blijven bestaan.
+export async function deleteAccountInline(accountId: string, typed: string): Promise<InlineResult> {
+  const me = await requireTeam();
+  try {
+    if (me.role !== 'admin') throw new Error('Alleen een beheerder kan klanten verwijderen');
+    const sb = supabaseAdmin();
+    const { data: a } = await sb.from('accounts').select('id,naam').eq('id', accountId).single();
+    if (!a) throw new Error('Klant niet gevonden');
+    if (typed.trim().toLowerCase() !== String(a.naam).trim().toLowerCase()) throw new Error('De naam klopt niet. Typ de naam precies zoals hij hierboven staat.');
+    const { error } = await sb.from('accounts').delete().eq('id', accountId);
+    if (error) throw new Error(error.message);
+    revalidatePath('/team', 'layout');
+    return { ok: true, message: `${a.naam} is verwijderd` };
+  } catch (e) { return { ok: false, message: errorText(e) }; }
+}

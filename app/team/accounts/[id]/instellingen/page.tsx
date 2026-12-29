@@ -4,10 +4,13 @@ import { MAX_AUTO_PER_NIGHT } from '@/lib/automation';
 import { saveGoals, saveAutomation } from '../../../actions';
 import { Flash } from '../shared';
 import { ProfileEditor } from '../write-ui';
+import { DeleteAccount } from '../danger';
+import { requireTeam } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
 export default async function Instellingen({ params, searchParams }: { params: { id: string }; searchParams: { m?: string; e?: string } }) {
+  const me = await requireTeam();
   const sb = supabaseServer();
   const [{ data: a }, { data: prefs }, { data: profile }] = await Promise.all([
     sb.from('accounts').select('*').eq('id', params.id).single(),
@@ -70,6 +73,7 @@ export default async function Instellingen({ params, searchParams }: { params: {
           <button className="btn navy" type="submit" style={{ alignSelf: 'flex-start' }}>Opslaan</button>
         </form>
       </section>
+      <DeleteAccount accountId={a.id} naam={a.naam} isAdmin={me.role === 'admin'} />
     </>
   );
 }
