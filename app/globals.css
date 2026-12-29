@@ -442,3 +442,14 @@ body{background:var(--bg);line-height:1.5;-webkit-font-smoothing:antialiased}
 .fnl-foot{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;font-size:14px;border-top:1px solid var(--line);padding-top:12px}
 .fnl-foot.bad strong{color:var(--red)}
 .fnl-link{font-weight:700;font-size:14px}
+/* Trechter: midden, rustiger, animatie */
+.fnl svg{margin:0 auto;max-width:860px}
+.fnl-head .small{font-size:13px}
+.fnl-note-dev{margin:0;text-align:right}
+.fnl-stage{transform-box:fill-box;transform-origin:center top;animation:fnlGrow .6s cubic-bezier(.2,.8,.2,1) both}
+.fnl-dropg{animation:fnlFade .5s ease-out both}
+.fnl-dropg.fnl-bad .fnl-drop{animation:fnlPulse 1.6s ease-in-out .9s 2}
+@keyframes fnlGrow{from{opacity:0;transform:scaleX(.25) scaleY(.6)}to{opacity:1;transform:none}}
+@keyframes fnlFade{from{opacity:0;transform:translateX(-8px)}to{opacity:1;transform:none}}
+@keyframes fnlPulse{0%,100%{opacity:1}50%{opacity:.45}}
+@media (prefers-reduced-motion: reduce){.fnl-stage,.fnl-dropg,.fnl-dropg .fnl-drop{animation:none}}
