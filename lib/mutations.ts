@@ -152,6 +152,7 @@ export async function execute(key: ActionKey, cid: string, card: Card, dry: bool
       return { description: `Merk uitsluitingen (${brandTerms.join(', ')}) gekoppeld aan ${r.links.length || r.attached.length} niet merk campagnes`, undo: { kind: 'remove', sharedCriteria: r.criteria, campaignSharedSets: r.links }, details: { added: r.added, list: r.listName, criteria: r.critMap } };
     }
 
+    case 'term_exclude':
     case 'irrelevant': {
       const words: string[] = (card.change?.words ?? []).map((w: string) => w.toLowerCase().trim()).filter(Boolean);
       const exactTerms: string[] = (card.change?.exact ?? []).map((w: string) => w.toLowerCase().trim()).filter(Boolean);

@@ -117,7 +117,7 @@ export const methodiekFor = (detector: string): Methodiek | undefined => METHODI
 
 // Welke kaarten de app zelf kan doorvoeren, en op welk niveau
 export type ActionKey = 'apps' | 'display_off' | 'ngram' | 'brand_negatives' | 'geo' | 'pmax_automation' | 'rotation'
-  | 'budget_shift' | 'troas' | 'tcpa' | 'partners_off' | 'conversions' | 'irrelevant'
+  | 'budget_shift' | 'troas' | 'tcpa' | 'partners_off' | 'conversions' | 'irrelevant' | 'term_exclude'
   | 'link_lists' | 'pacing' | 'add_keywords' | 'pause_keywords' | 'remove_conflicts'
   | 'create_rsa' | 'create_sitelinks' | 'create_callouts' | 'create_campaign';
 
@@ -135,6 +135,7 @@ export const ACTION_INFO: Record<ActionKey, { label: string; tier: Tier }> = {
   partners_off: { label: 'Zoekpartners uit', tier: 'akkoord' },
   conversions: { label: 'Conversieactie naar secundair', tier: 'akkoord' },
   irrelevant: { label: 'Irrelevante woorden uitsluiten', tier: 'akkoord' },
+  term_exclude: { label: 'Irrelevante zoektermen met hoge zekerheid uitsluiten', tier: 'auto' },
   link_lists: { label: 'Uitsluitingslijsten koppelen aan nieuwe campagnes', tier: 'auto' },
   pacing: { label: 'Budget pacing richting maandbudget', tier: 'auto' },
   add_keywords: { label: 'Converterende zoektermen als zoekwoord', tier: 'akkoord' },
@@ -147,7 +148,7 @@ export const ACTION_INFO: Record<ActionKey, { label: string; tier: Tier }> = {
 };
 
 // Regels die alleen draaien als ze per klant expliciet zijn aangezet (standaard uit)
-export const OPT_IN: string[] = ['pacing', 'targets', 'profit_budget'];
+export const OPT_IN: string[] = ['pacing', 'targets', 'profit_budget', 'term_exclude'];
 export function autoOn(key: string, prefs: { action_key: string; enabled: boolean }[] | null | undefined) {
   const row = (prefs ?? []).find((p) => p.action_key === key);
   return OPT_IN.includes(key) ? !!row?.enabled : row ? row.enabled : true;

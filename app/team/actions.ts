@@ -178,7 +178,7 @@ export async function saveAutomation(fd: FormData) {
   const sb = supabaseServer();
   const accountId = String(fd.get('account_id'));
   await sb.from('accounts').update({ automation_enabled: fd.get('automation_enabled') === 'on' }).eq('id', accountId);
-  const autoKeys = [...Object.entries(ACTION_INFO).filter(([, v]) => v.tier === 'auto').map(([k]) => k), 'targets', 'profit_budget'];
+  const autoKeys = [...Object.entries(ACTION_INFO).filter(([, v]) => v.tier === 'auto').map(([k]) => k), 'targets', 'profit_budget'].filter((k, i, a) => a.indexOf(k) === i);
   await sb.from('account_automation').upsert(autoKeys.map((k) => ({ account_id: accountId, action_key: k, enabled: fd.get(`a_${k}`) === 'on' })));
   // Wat direct mag, meteen doorvoeren
   let applied = 0;

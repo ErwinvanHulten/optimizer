@@ -124,6 +124,26 @@ export async function revertChange(changelogId: string, userId: string) {
 }
 
 // Nachtrun: automatische acties voor dit account
+// Uitsluiten wat de dagelijkse beoordeling met hoge zekerheid als niet relevant aanmerkte. Telt als één wijziging.
+export const TERM_AUTO_MAX = 30;
+async function excludeSureTerms(accountId: string) {
+  const sb = supabaseAdmin();
+  const { data: rows } = await sb.from('search_term_reviews').select('term,word,exact,cost').eq('account_id', accountId).eq('status', 'open').eq('zeker', 'hoog').order('cost', { ascending: false }).limit(TERM_AUTO_MAX);
+  if (!rows?.length) return false;
+  const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const has = (text: string, w: string) => ` ${norm(text)} `.includes(` ${norm(w)} `);
+  const words = [...new Set(rows.filter((r) => !r.exact && r.word).map((r) => norm(String(r.word))))];
+  const exact = [...new Set(rows.filter((r) => r.exact || !r.word).map((r) => norm(r.term)))];
+  const costs: Record<string, number> = {};
+  for (const w of words) costs[w] = Math.round(rows.filter((r) => has(r.term, w)).reduce((t, r) => t + Number(r.cost || 0), 0));
+  for (const e of exact) costs[e] = Math.round(Number(rows.find((r) => norm(r.term) === e)?.cost ?? 0));
+  await applyChange({ id: null, account_id: accountId, detector: 'term_review', fingerprint: 'terms:auto', campaign_id: null, change: { words, exact, costs } }, 'irrelevant', 'auto', null, { skipSafety: true });
+  const { data: open } = await sb.from('search_term_reviews').select('term').eq('account_id', accountId).eq('status', 'open');
+  const done = (open ?? []).map((o) => o.term).filter((t) => exact.includes(norm(t)) || words.some((w) => has(t, w)));
+  if (done.length) await sb.from('search_term_reviews').update({ status: 'uitgesloten', decided_at: new Date().toISOString() }).eq('account_id', accountId).in('term', done);
+  return true;
+}
+
 export async function runAutomations(accountId: string, opts: { nightly?: boolean; onlyKeys?: ActionKey[] } = {}) {
   const sb = supabaseAdmin();
   const { data: acc } = await sb.from('accounts').select('id,automation_enabled,model,marge').eq('id', accountId).single();
@@ -139,6 +159,11 @@ export async function runAutomations(accountId: string, opts: { nightly?: boolea
   const conv30 = new Map((stats ?? []).map((s) => [String(s.campaign_id), Number(s.conv30) || 0]));
   const targetsAuto = autoOn('targets', prefs);
   let applied = 0; const errors: string[] = [];
+  // Zoektermen die elke nacht als niet relevant zijn beoordeeld, met hoge zekerheid: in één keer uitsluiten
+  if (autoOn('term_exclude', prefs) && room > 0 && (!opts.onlyKeys || opts.onlyKeys.includes('term_exclude' as ActionKey))) {
+    try { if (await excludeSureTerms(accountId)) { applied++; room--; } }
+    catch (e) { errors.push(`${ACTION_INFO.term_exclude.label}: ${errorText(e)}`); }
+  }
   for (const card of orderCards(cards ?? [])) {
     if (room <= 0) break;
     const key = actionKeyFor(card);

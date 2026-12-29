@@ -25,6 +25,7 @@ export default async function Instellingen({ params, searchParams }: { params: {
   const optIn: [string, string, string][] = [
     ['pacing', 'Budget pacing richting maandbudget', 'Dagbudgetten bijsturen zodat het maandbudget precies op gaat. Binnen 10% wordt niets aangepast, maximaal 15% per keer, campagnes in de leerfase of met een wijziging in de laatste 7 dagen blijven buiten schot. Vereist een maandbudget bij de doelstelling.'],
     ...(a.model === 'ecommerce' ? [['profit_budget', 'Budget naar winstgevende campagnes', 'Elke nacht hooguit één verschuiving van een campagne onder break-even naar een campagne die winst maakt en door budget wordt beperkt. Maximaal 25% van het donorbudget, de ontvanger hooguit x1,3, niet tijdens de leerfase of binnen 14 dagen na een eerdere wijziging. Vereist een ingevulde marge.'] as [string, string, string]] : []),
+    ['term_exclude', 'Irrelevante zoektermen zelf uitsluiten', 'Na de dagelijkse beoordeling worden zoektermen die met hoge zekerheid niet bij het aanbod passen meteen uitgesloten in de lijst Irrelevant, maximaal 30 per keer. Twijfelgevallen blijven bij Te beoordelen staan. Alles staat in het logboek en is per woord terug te draaien bij Zoektermen, Uitgesloten.'],
     ['targets', 'Doel ROAS en doel CPA automatisch bijstellen', 'Alleen bij campagnes met 30 of meer conversies in 30 dagen, buiten de leerfase, in stappen van 10% en hooguit eens per 14 dagen. Raad ik alleen aan voor accounts met stabiel volume.']
   ];
 

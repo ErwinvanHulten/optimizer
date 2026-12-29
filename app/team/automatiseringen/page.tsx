@@ -19,6 +19,7 @@ const UITLEG: Partial<Record<string, string>> = {
   pacing: 'Dagbudgetten richting het maandbudget, maximaal 15% per keer.',
   targets: 'Doel ROAS of CPA in stappen van 10%, alleen bij 30+ conversies.',
   budget_shift: 'Budget van campagnes onder break-even naar campagnes erboven.',
+  term_exclude: 'Zoektermen die bij de dagelijkse beoordeling met hoge zekerheid niet relevant zijn, in de lijst Irrelevant.',
   profit_budget: 'Elke nacht hooguit één budgetverschuiving naar een winstgevende campagne, alleen e-commerce met marge.',
   partners_off: 'Zoekpartners uit als ze slechter presteren.',
   conversions: 'Tussenstappen of dubbele metingen naar secundair.',
