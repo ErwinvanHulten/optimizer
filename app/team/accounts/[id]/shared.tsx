@@ -48,11 +48,10 @@ export function ActionCard({ c, accountId, hint }: { c: any; accountId: string; 
           {(c.warnings ?? []).map((w: string, i: number) => <div key={i} className={`alert ${w.startsWith('Automatisch doorvoeren mislukt') ? 'err' : 'info'}`} style={{ fontSize: 13 }}><strong>Let op:</strong> {w}</div>)}
           {(m?.stappen?.length ?? 0) > 0 && (
             <details>
-              <summary style={{ cursor: 'pointer', fontSize: 14, fontWeight: 700 }}>Vervolgstappen volgens de methodiek</summary>
+              <summary style={{ cursor: 'pointer', fontSize: 14, fontWeight: 700 }}>Vervolgstappen</summary>
               <ol style={{ margin: '8px 0 0', paddingLeft: 20, fontSize: 14, lineHeight: 1.6 }}>{m!.stappen.map((st, i) => <li key={i}>{st}</li>)}</ol>
             </details>
           )}
-          <span className="small">Methodiek: {c.sop_url ? <a href={c.sop_url} target="_blank" rel="noreferrer" style={{ fontWeight: 700 }}>{c.sop_ref} ↗</a> : <strong style={{ color: 'var(--navy)' }}>{c.sop_ref}</strong>}</span>
         </div>
         <div style={{ flex: '1 1 230px', display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ border: '1px solid var(--line)', borderRadius: 10, padding: '12px 14px' }}>

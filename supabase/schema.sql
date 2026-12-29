@@ -478,3 +478,6 @@ create index if not exists ad_drafts_account on public.ad_drafts (account_id, cr
 alter table public.ad_drafts enable row level security;
 drop policy if exists p_drafts_read on public.ad_drafts;
 create policy p_drafts_read on public.ad_drafts for select using (public.is_team());
+-- Fase 9: bedrijfsprofiel in zes invalshoeken
+alter table public.account_profile add column if not exists angles jsonb default '{}';
+alter table public.account_profile add column if not exists gaps jsonb default '[]';

@@ -4,6 +4,7 @@ import {
   suggestProfileInline, saveProfileInline, generateRsaInline, revalidateRsaInline, placeRsaInline,
   generateExtensionsInline, placeExtensionsInline, planCampaignInline, writePlanRsaInline, placeCampaignInline, savePastedSiteInline, type WriteResult
 } from './write-actions';
+import { ANGLES, HL_CATS, emptyAngles, type Angles, type AngleKey, type AngleItem, type Highlight, type HighlightCat } from '@/lib/angles';
 
 type Item = { text: string; bron?: string; issues?: string[] };
 const COUNTRIES: [string, string][] = [['NL', 'Nederland'], ['BE', 'België'], ['DE', 'Duitsland'], ['FR', 'Frankrijk'], ['GB', 'Verenigd Koninkrijk'], ['AT', 'Oostenrijk'], ['LU', 'Luxemburg']];
@@ -25,33 +26,73 @@ function ItemRow({ item, max, onChange, onRemove, label }: { item: Item; max: nu
         <span className={`w-count ${len > max ? 's-red' : ''}`}>{len}/{max}</span>
         {onRemove && <button className="linkbtn" onClick={onRemove} aria-label={`${label} weghalen`}>×</button>}
       </div>
-      {item.bron && item.bron !== 'cta' && <div className="w-bron">Bron op de site: "{item.bron}"</div>}
+      {item.bron === 'team' ? <div className="w-bron">Door het team ingevuld</div> : item.bron && item.bron !== 'cta' && <div className="w-bron">Bron op de site: "{item.bron}"</div>}
       {bad && <div className="w-issues">{item.issues!.join(' · ')}</div>}
     </div>
   );
 }
 
-/* Bedrijfsprofiel */
+/* Bedrijfsprofiel in zes invalshoeken */
+function initAngles(initial: any): Angles {
+  const a = emptyAngles();
+  const src = initial?.angles && Object.keys(initial.angles).length ? initial.angles : null;
+  if (src) (Object.keys(a) as AngleKey[]).forEach((k) => { a[k] = src[k] ?? []; });
+  else a.usps = (initial?.usps ?? []).map((u: any) => ({ ...u }));
+  return a;
+}
+
+function AngleBlock({ meta, items, onChange }: { meta: typeof ANGLES[number]; items: AngleItem[]; onChange: (v: AngleItem[]) => void }) {
+  const isUsp = meta.key === 'usps';
+  return (
+    <div className={`angle ${items.length ? '' : 'empty'}`}>
+      <div className="angle-head">
+        <strong>{meta.label}</strong>
+        <span className="small">{meta.vraag}</span>
+      </div>
+      {items.length === 0 && <p className="angle-hint">{meta.hint}</p>}
+      {items.map((it, i) => (
+        <div key={i} className="angle-row">
+          <ItemRow item={it} max={30} label={`${meta.label} ${i + 1}`} onChange={(t) => onChange(items.map((x, j) => j === i ? { ...x, text: t, issues: [] } : x))} onRemove={() => onChange(items.filter((_, j) => j !== i))} />
+          {isUsp && (
+            <button type="button" className={`uniek ${it.uniek === false ? 'std' : ''}`} aria-pressed={it.uniek !== false}
+              onClick={() => onChange(items.map((x, j) => j === i ? { ...x, uniek: x.uniek === false } : x))}
+              title="Uniek: een concurrent kan dit niet zeggen. Standaard: telt niet mee als onderscheidend.">
+              {it.uniek === false ? 'Standaard' : 'Uniek'}
+            </button>
+          )}
+        </div>
+      ))}
+      {items.length < 4 && <button className="linkbtn" onClick={() => onChange([...items, { text: '', bron: 'team', ...(isUsp ? { uniek: true } : {}) }])}>+ Toevoegen</button>}
+    </div>
+  );
+}
+
 export function ProfileEditor({ accountId, initial }: { accountId: string; initial: any }) {
   const [p, setP] = useState({
     website: initial?.website ?? '', description: initial?.description ?? '', audience: initial?.audience ?? '',
-    usps: (initial?.usps ?? []) as Item[], highlights: (initial?.highlights ?? []) as Item[],
+    angles: initAngles(initial), highlights: (initial?.highlights ?? []) as Highlight[],
     countries: (initial?.countries ?? ['NL']) as string[], language: initial?.language ?? 'nl'
   });
+  const [gaps, setGaps] = useState<string[]>((initial?.gaps ?? []) as string[]);
   const [res, setRes] = useState<WriteResult<any> | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [, start] = useTransition();
   const set = (k: string, v: any) => setP((x) => ({ ...x, [k]: v }));
+  const setAngle = (k: AngleKey, v: AngleItem[]) => setP((x) => ({ ...x, angles: { ...x.angles, [k]: v } }));
   const suggest = () => { setBusy('suggest'); setRes(null); start(async () => {
     const r = await suggestProfileInline(accountId, p.website, p.language); setRes(r); setBusy(null);
-    if (r.ok && r.data) setP((x) => ({ ...x, description: r.data.description || x.description, audience: r.data.audience || x.audience, usps: r.data.usps?.length ? r.data.usps : x.usps, highlights: r.data.highlights?.length ? r.data.highlights : x.highlights }));
+    if (r.ok && r.data) {
+      setP((x) => ({ ...x, description: r.data.description || x.description, audience: r.data.audience || x.audience, angles: r.data.angles ?? x.angles, highlights: r.data.highlights?.length ? r.data.highlights : x.highlights }));
+      setGaps(r.data.gaps ?? []);
+    }
   }); };
-  const save = () => { setBusy('save'); start(async () => { setRes(await saveProfileInline(accountId, p)); setBusy(null); }); };
+  const save = () => { setBusy('save'); start(async () => { const r = await saveProfileInline(accountId, p); setRes(r); setBusy(null); if (r.ok && r.data) { setGaps(r.data.gaps); setP((x) => ({ ...x, angles: r.data.angles })); } }); };
   const [paste, setPaste] = useState('');
   const savePaste = () => { setBusy('paste'); start(async () => { setRes(await savePastedSiteInline(accountId, p.website, paste)); setBusy(null); }); };
+  const filled = ANGLES.filter((m) => p.angles[m.key].length).length;
 
   return (
-    <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div className="row between">
         <div>
           <h2 style={{ fontSize: 18 }}>Bedrijfsprofiel</h2>
@@ -60,20 +101,43 @@ export function ProfileEditor({ accountId, initial }: { accountId: string; initi
         <button className="btn ghost" onClick={suggest} disabled={!!busy || !p.website}>{busy === 'suggest' ? <Busy text="Website lezen…" /> : 'Voorstel van de website'}</button>
       </div>
       <div className="field"><label htmlFor="pw">Website</label><input id="pw" value={p.website} onChange={(e) => set('website', e.target.value)} placeholder="https://www.voorbeeld.nl" /></div>
-      <div className="field"><label htmlFor="pd">Wat verkoopt of biedt het bedrijf aan</label><textarea id="pd" rows={3} value={p.description} onChange={(e) => set('description', e.target.value)} /></div>
-      <div className="field"><label htmlFor="pa">Doelgroep</label><textarea id="pa" rows={2} value={p.audience} onChange={(e) => set('audience', e.target.value)} /></div>
-      <div className="row" style={{ alignItems: 'flex-start', gap: 20 }}>
-        <div style={{ flex: '1 1 300px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <span className="stat-label">Unieke voordelen (USP's)</span>
-          {p.usps.map((u, i) => <ItemRow key={i} item={u} max={90} label={`USP ${i + 1}`} onChange={(t) => set('usps', p.usps.map((x, j) => j === i ? { ...x, text: t, issues: [] } : x))} onRemove={() => set('usps', p.usps.filter((_, j) => j !== i))} />)}
-          <button className="linkbtn" onClick={() => set('usps', [...p.usps, { text: '' }])}>+ USP toevoegen</button>
-        </div>
-        <div style={{ flex: '1 1 300px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <span className="stat-label">Highlights (callouts, max 25 tekens)</span>
-          {p.highlights.map((u, i) => <ItemRow key={i} item={u} max={25} label={`Highlight ${i + 1}`} onChange={(t) => set('highlights', p.highlights.map((x, j) => j === i ? { ...x, text: t, issues: [] } : x))} onRemove={() => set('highlights', p.highlights.filter((_, j) => j !== i))} />)}
-          <button className="linkbtn" onClick={() => set('highlights', [...p.highlights, { text: '' }])}>+ Highlight toevoegen</button>
-        </div>
+      <div className="row" style={{ alignItems: 'flex-start', gap: 16 }}>
+        <div className="field" style={{ flex: '1 1 320px' }}><label htmlFor="pd">Wat verkoopt of biedt het bedrijf aan</label><textarea id="pd" rows={3} value={p.description} onChange={(e) => set('description', e.target.value)} /></div>
+        <div className="field" style={{ flex: '1 1 320px' }}><label htmlFor="pa">Doelgroep</label><textarea id="pa" rows={3} value={p.audience} onChange={(e) => set('audience', e.target.value)} /></div>
       </div>
+
+      <div>
+        <div className="row between" style={{ marginBottom: 8 }}>
+          <h3 style={{ fontSize: 16 }}>Aanbod in zes invalshoeken</h3>
+          <span className="small">{filled} van 6 gevuld · elke zin is bruikbaar als kop, maximaal 30 tekens</span>
+        </div>
+        {gaps.length > 0 && (
+          <div className="notice info" style={{ marginBottom: 12 }}>
+            <strong>Om aan te vullen</strong>
+            <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>{gaps.map((g, i) => <li key={i}>{g}</li>)}</ul>
+          </div>
+        )}
+        <div className="angles">
+          {ANGLES.map((m) => <AngleBlock key={m.key} meta={m} items={p.angles[m.key]} onChange={(v) => setAngle(m.key, v)} />)}
+        </div>
+        <p className="small" style={{ margin: '8px 0 0' }}>Wat je zelf toevoegt, zoals een reviewscore, telt als door het team ingevuld. Zorg dat het klopt: het komt letterlijk in advertenties.</p>
+      </div>
+
+      <div>
+        <h3 style={{ fontSize: 16, marginBottom: 8 }}>Highlights <span className="small">callouts, maximaal 25 tekens, elk een ander voordeel</span></h3>
+        <div className="hl-grid">
+          {p.highlights.map((h, i) => (
+            <div key={i} className="hl-row">
+              <ItemRow item={h} max={25} label={`Highlight ${i + 1}`} onChange={(t) => set('highlights', p.highlights.map((x, j) => j === i ? { ...x, text: t, issues: [] } : x))} onRemove={() => set('highlights', p.highlights.filter((_, j) => j !== i))} />
+              <select aria-label={`Soort highlight ${i + 1}`} value={h.cat ?? 'kenmerk'} onChange={(e) => set('highlights', p.highlights.map((x, j) => j === i ? { ...x, cat: e.target.value as HighlightCat } : x))}>
+                {HL_CATS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
+              </select>
+            </div>
+          ))}
+        </div>
+        {p.highlights.length < 10 && <button className="linkbtn" onClick={() => set('highlights', [...p.highlights, { text: '', bron: 'team', cat: 'kenmerk' }])}>+ Highlight toevoegen</button>}
+      </div>
+
       <div className="row" style={{ gap: 20, alignItems: 'flex-start' }}>
         <div className="field" style={{ flex: '2 1 320px' }}>
           <span className="stat-label">Landen</span>
@@ -174,7 +238,7 @@ export function ExtensionsWriter({ accountId }: { accountId: string }) {
   return (
     <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div className="row between">
-        <div><h3 style={{ fontSize: 18 }}>Sitelinks en callouts</h3><p className="small" style={{ margin: '4px 0 0' }}>PPC OS minimum: 4 sitelinks en 4 callouts. Worden op accountniveau toegevoegd.</p></div>
+        <div><h3 style={{ fontSize: 18 }}>Sitelinks en callouts</h3><p className="small" style={{ margin: '4px 0 0' }}>Minimaal 4 sitelinks en 4 callouts. Worden op accountniveau toegevoegd.</p></div>
         {!d && <button className="btn sm" onClick={gen} disabled={!!busy}>{busy === 'gen' ? <Busy text="Claude schrijft…" /> : 'Laat Claude ze schrijven'}</button>}
       </div>
       <Note r={res.gen ?? null} />
@@ -256,7 +320,7 @@ export function CampaignWizard({ accountId, hasProfile, existing }: { accountId:
             <div className="row" style={{ gap: 16, alignItems: 'flex-end' }}>
               <div className="field" style={{ flex: '2 1 260px' }}><label htmlFor="cn">Campagnenaam</label><input id="cn" value={plan.campaignName} onChange={(e) => setPlan({ ...plan, campaignName: e.target.value })} /></div>
               <div className="field" style={{ flex: '1 1 140px' }}><label htmlFor="cb">Dagbudget (€)</label><input id="cb" type="number" min={1} value={plan.dailyBudget} onChange={(e) => setPlan({ ...plan, dailyBudget: Number(e.target.value) })} /></div>
-              <div className="small" style={{ flex: '2 1 280px' }}>Volgens PPC OS: start zonder target ({plan.model === 'leadgen' ? 'Maximaal aantal conversies' : 'Maximale conversiewaarde'}), alleen Google zoeken, locatie op Aanwezigheid, woordgroep en exact. De campagne komt gepauzeerd in Google Ads.</div>
+              <div className="small" style={{ flex: '2 1 280px' }}>Start zonder target ({plan.model === 'leadgen' ? 'Maximaal aantal conversies' : 'Maximale conversiewaarde'}), alleen Google zoeken, locatie op Aanwezigheid, woordgroep en exact. De campagne komt gepauzeerd in Google Ads.</div>
             </div>
           </section>
           {plan.adGroups.map((g: any, i: number) => (

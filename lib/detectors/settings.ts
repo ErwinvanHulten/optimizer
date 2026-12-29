@@ -119,7 +119,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
   if (disp.length) out.push({
     fingerprint: 'settings:display_on_search', detector: 'display_on_search', module: 'Instellingen', prio: 'hoog',
     title: `Display Netwerk staat aan op ${disp.length} ${disp.length === 1 ? 'zoekcampagne' : 'zoekcampagnes'}`,
-    why_team: 'Hiermee draait er een verborgen display campagne mee op het zoekbudget. Volgens PPC OS de grootste verspilling in instellingen.',
+    why_team: 'Hiermee draait er een verborgen display campagne mee op het zoekbudget. Dit is de grootste verspilling in instellingen.',
     title_client: 'Je zoekbudget alleen voor Google zoeken gebruiken',
     why_client: 'Een deel van je zoekbudget gaat nu naar banners op andere websites. We zetten dat uit, zodat het budget naar mensen gaat die actief zoeken.',
     change_text: `Instellingen > Netwerken > Display Netwerk uit\n${list(disp.map((c) => c.name))}`,
@@ -317,7 +317,7 @@ function merchantCards(m: { total: number; notEligible: { id: string; title: str
     cards.push({
       fingerprint: 'settings:merchant', detector: 'merchant_disapproved', module: 'Feed', prio: share > 0.05 ? 'hoog' : 'middel',
       title: `${bad.length} producten afgekeurd door Merchant Center (${(share * 100).toFixed(1).replace('.', ',')}% van de catalogus)`,
-      why_team: `PPC OS houdt maximaal 5% afgekeurde producten aan. ${share > 0.05 ? 'Dat zit je nu boven.' : 'Dat zit je nu onder, maar elk afgekeurd product is gemiste omzet.'} Per oorzaak staat hieronder wat je moet doen, met voorbeelden.`,
+      why_team: `Houd maximaal 5% afgekeurde producten aan. ${share > 0.05 ? 'Dat zit je nu boven.' : 'Dat zit je nu onder, maar elk afgekeurd product is gemiste omzet.'} Per oorzaak staat hieronder wat je moet doen, met voorbeelden.`,
       change_text: sorted.map((g) => `${g.items.length}x  ${g.label}\n     Oplossing: ${g.fix}\n     Bijvoorbeeld: ${g.items.slice(0, 3).map((p) => p.title || p.id).join(' · ')}`).join('\n\n'),
       change: { type: 'merchant', count: bad.length, groups: sorted.map((g) => ({ label: g.label, fix: g.fix, count: g.items.length, sample: g.items.slice(0, 10).map((p) => ({ id: p.id, title: p.title })) })) },
       sop_ref: 'Merchant Center Reference', impact_value: 0, impact_label: 'Producten weer zichtbaar', confidence: 'hoog'

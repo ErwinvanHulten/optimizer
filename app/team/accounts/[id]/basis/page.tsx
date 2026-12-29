@@ -28,7 +28,7 @@ export default async function Basis({ params }: { params: { id: string } }) {
       <div>
         <h1 className="page-title">Basis op orde</h1>
         <p style={{ margin: '6px 0 0', color: 'var(--muted)', maxWidth: 760 }}>
-          Instellingen die vanaf dag 1 goed moeten staan, volgens de PPC OS methodiek. De automatische punten zet de Optimizer in één keer goed. Elke wijziging komt in het logboek en is terug te draaien.
+          Instellingen die vanaf dag 1 goed moeten staan. De automatische punten zet de Optimizer in één keer goed. Elke wijziging komt in het logboek en is terug te draaien.
         </p>
       </div>
       {!a.brand_terms && <div className="alert info">Vul bij Instellingen de merktermen in. Zonder merktermen kan de Optimizer geen merkuitsluitingen instellen.</div>}

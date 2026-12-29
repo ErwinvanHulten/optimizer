@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { requireTeam } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { crawl, crawlViaClaude, type Page } from '@/lib/site';
+import { judgeAngles, gapsFor, emptyAngles, type Angles, type AngleKey, type Highlight } from '@/lib/angles';
 import { suggestProfile, writeRsa, writeExtensions, planSearchCampaign, validateRsa, type Profile } from '@/lib/claude';
 import { getAdGroups } from '@/lib/gads-ads';
 import { applyChange } from '@/lib/automation';
@@ -19,7 +20,7 @@ async function loadProfile(accountId: string): Promise<Profile & { website: stri
   const sb = supabaseAdmin();
   const { data } = await sb.from('account_profile').select('*').eq('account_id', accountId).maybeSingle();
   if (!data?.website) throw new Error('Vul eerst de website in bij Instellingen, Bedrijfsprofiel');
-  return { website: data.website, description: data.description, audience: data.audience, usps: data.usps ?? [], highlights: data.highlights ?? [], language: data.language ?? 'nl', countries: data.countries ?? ['NL'] };
+  return { website: data.website, description: data.description, audience: data.audience, usps: data.usps ?? [], highlights: data.highlights ?? [], angles: data.angles ?? null, language: data.language ?? 'nl', countries: data.countries ?? ['NL'] };
 }
 
 // Website ophalen, hooguit eens per 7 dagen opnieuw (tenzij force)
@@ -65,16 +66,21 @@ export async function suggestProfileInline(accountId: string, website: string, l
   } catch (e) { return fail(e); }
 }
 
-export async function saveProfileInline(accountId: string, p: { website: string; description: string; audience: string; usps: any[]; highlights: any[]; countries: string[]; language: string }): Promise<WriteResult> {
+export async function saveProfileInline(accountId: string, p: { website: string; description: string; audience: string; angles: Angles; highlights: Highlight[]; countries: string[]; language: string }): Promise<WriteResult<any>> {
   const me = await requireTeam();
   try {
+    const clean = emptyAngles();
+    (Object.keys(clean) as AngleKey[]).forEach((k) => { clean[k] = (p.angles?.[k] ?? []).filter((i) => i.text?.trim()).map((i) => ({ ...i, text: i.text.trim(), issues: [] })); });
+    const angles = judgeAngles(clean);
+    const highlights = p.highlights.filter((h) => h.text?.trim());
+    const gaps = gapsFor(angles, highlights);
     await supabaseAdmin().from('account_profile').upsert({
       account_id: accountId, website: p.website.trim(), description: p.description, audience: p.audience,
-      usps: p.usps.filter((u) => u.text?.trim()), highlights: p.highlights.filter((h) => h.text?.trim()),
+      angles, gaps, usps: angles.usps.filter((u) => u.uniek), highlights,
       countries: p.countries.length ? p.countries : ['NL'], language: p.language || 'nl', updated_by: me.id, updated_at: new Date().toISOString()
     });
     refresh(accountId);
-    return { ok: true, message: 'Bedrijfsprofiel opgeslagen' };
+    return { ok: true, message: gaps.length ? `Opgeslagen. Nog ${gaps.length} ${gaps.length === 1 ? 'punt' : 'punten'} om aan te vullen.` : 'Bedrijfsprofiel opgeslagen, alle invalshoeken zijn gevuld', data: { angles, gaps } };
   } catch (e) { return fail(e); }
 }
 
