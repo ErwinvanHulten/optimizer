@@ -12,7 +12,7 @@ export type FunnelStage = { clicks: number; cart: number; checkout: number; purc
 export type Funnel = FunnelStage & {
   measured: { cart: boolean; checkout: boolean; purchase: boolean };
   perCampaign: (FunnelStage & { id: string; name: string })[];
-  devices?: { device: string; clicks: number; cart: number; purchase: number }[];
+  devices?: { device: string; clicks: number; cart: number; checkout: number; purchase: number }[];
 };
 
 export const MICRO = ['ADD_TO_CART', 'BEGIN_CHECKOUT', 'PAGE_VIEW', 'ENGAGEMENT', 'DOWNLOAD', 'SIGNUP', 'OUTBOUND_CLICK', 'GET_DIRECTIONS', 'STORE_VISIT', 'DEFAULT'];
@@ -99,20 +99,21 @@ export async function getFunnel(cid: string, campaigns: { campaign_id: string; n
       SELECT segments.device, segments.conversion_action, segments.conversion_action_category, metrics.all_conversions, metrics.conversions
       FROM campaign
       WHERE segments.date DURING LAST_30_DAYS AND campaign.status = 'ENABLED'
-        AND segments.conversion_action_category IN ('ADD_TO_CART', 'PURCHASE')`);
+        AND segments.conversion_action_category IN ('ADD_TO_CART', 'BEGIN_CHECKOUT', 'PURCHASE')`);
     const cr = await c.query(`SELECT segments.device, metrics.clicks FROM campaign WHERE segments.date DURING LAST_30_DAYS AND campaign.status = 'ENABLED' AND metrics.clicks > 0`);
-    const dev = new Map<string, { clicks: number; acts: Map<string, number>; purchase: number }>();
-    const get = (d: string) => { if (!dev.has(d)) dev.set(d, { clicks: 0, acts: new Map(), purchase: 0 }); return dev.get(d)!; };
+    const dev = new Map<string, { clicks: number; acts: Map<string, number>; co: Map<string, number>; purchase: number }>();
+    const get = (d: string) => { if (!dev.has(d)) dev.set(d, { clicks: 0, acts: new Map(), co: new Map(), purchase: 0 }); return dev.get(d)!; };
     for (const r of dr) {
       const d = nm(enums.Device as never, r.segments?.device);
       const cat = nm(enums.ConversionActionCategory as never, r.segments?.conversion_action_category);
       const g = get(d);
       if (cat === 'ADD_TO_CART') { const a = String(r.segments?.conversion_action); g.acts.set(a, (g.acts.get(a) ?? 0) + Number(r.metrics?.all_conversions ?? 0)); }
+      else if (cat === 'BEGIN_CHECKOUT') { const a = String(r.segments?.conversion_action); g.co.set(a, (g.co.get(a) ?? 0) + Number(r.metrics?.all_conversions ?? 0)); }
       else g.purchase += Number(r.metrics?.conversions ?? 0);
     }
     for (const r of cr) get(nm(enums.Device as never, r.segments?.device)).clicks += Number(r.metrics?.clicks ?? 0);
     devices = [...dev.entries()].filter(([d]) => ['MOBILE', 'DESKTOP', 'TABLET'].includes(d)).map(([device, g]) => ({
-      device, clicks: g.clicks, cart: Math.round(Math.max(0, ...g.acts.values())), purchase: Math.round(g.purchase)
+      device, clicks: g.clicks, cart: Math.round(Math.max(0, ...g.acts.values())), checkout: Math.round(Math.max(0, ...g.co.values())), purchase: Math.round(g.purchase)
     })).filter((x) => x.clicks > 0 || x.cart > 0);
   } catch { devices = undefined; }
   return { ...tot, measured: seen, perCampaign, devices };

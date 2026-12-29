@@ -1,6 +1,7 @@
 import { methodiekFor, actionKeyFor, ACTION_INFO, basisKind } from '@/lib/methodiek';
 import { CardActions } from './ui';
 import { ChangeView } from './change-view';
+import { FunnelChart } from './funnel';
 
 export const MSG: Record<string, string> = {
   added: 'Account toegevoegd. Start bij Basis op orde, of klik op Nu analyseren voor de eerste kaarten.',
@@ -36,7 +37,7 @@ export function ActionCard({ c, accountId, hint }: { c: any; accountId: string; 
   const m = methodiekFor(c.detector);
   const key = actionKeyFor(c);
   return (
-    <article className="card" style={{ border: '1px solid var(--line)', padding: '22px 24px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <article id={`card-${String(c.fingerprint ?? '').replace(/[^a-z0-9]+/gi, '-')}`} className="card" style={{ border: '1px solid var(--line)', padding: '22px 24px', display: 'flex', flexDirection: 'column', gap: 12, scrollMarginTop: 90 }}>
       <div className="row" style={{ gap: 8 }}>
         <span className={`pill ${c.prio}`}>{c.prio}</span>
         <span className="pill">{c.module}</span>
@@ -72,41 +73,19 @@ export function ActionCard({ c, accountId, hint }: { c: any; accountId: string; 
 const n0 = (n: number) => Math.round(n).toLocaleString('nl-NL');
 const p0 = (n: number) => Math.round(n * 100) + '%';
 
-export function FunnelView({ f }: { f: any }) {
+export function FunnelView({ f, accountId }: { f: any; accountId: string }) {
   if (!f) return null;
-  const measured = f.measured?.cart && f.measured?.checkout;
-  const stages = [
-    { label: 'Klikken', v: f.clicks },
-    { label: 'Winkelwagen', v: f.cart },
-    { label: 'Checkout', v: f.checkout },
-    { label: 'Aankoop', v: f.purchase }
-  ];
-  const max = Math.max(1, f.clicks);
-  const cartAb = f.cart ? 1 - f.purchase / f.cart : 0;
-  const coAb = f.checkout ? 1 - f.purchase / f.checkout : 0;
+  const measured = f.measured?.cart;
   return (
     <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div className="row between">
         <h2 style={{ fontSize: 18 }}>Funnel, laatste 30 dagen</h2>
         <span className="small">advertentieverkeer van actieve campagnes</span>
       </div>
-      {!measured && <div className="alert info" style={{ fontSize: 13 }}>Winkelwagen of checkout wordt niet gemeten. Voeg add_to_cart en begin_checkout toe als secundaire conversies, dan zie je waar bezoekers afhaken.</div>}
-      <div className="funnel">
-        {stages.map((s, i) => (
-          <div key={s.label}>
-            <div className="f-row">
-              <span>{s.label}</span>
-              <div className="f-bar"><span style={{ width: `${Math.max(1.5, (s.v / max) * 100)}%` }} /></div>
-              <strong style={{ textAlign: 'right' }}>{n0(s.v)}</strong>
-            </div>
-            {i > 0 && stages[i - 1].v > 0 && measured && (
-              <div className={`f-drop ${(i === 3 && coAb > 0.5) || (i === 2 && f.cart && 1 - f.checkout / f.cart > 0.6) ? 'bad' : ''}`}>
-                {p0(s.v / stages[i - 1].v)} gaat door{i === 3 ? ` · ${p0(coAb)} van de checkouts haakt af (grens 50%)` : i === 2 ? ` · ${p0(cartAb)} van de winkelwagens wordt geen aankoop (gebruikelijk 65 tot 75%)` : ''}
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
+      {!measured
+        ? <div className="alert info" style={{ fontSize: 13 }}>De winkelwagen wordt niet gemeten. Voeg add_to_cart en begin_checkout toe als secundaire conversies, dan zie je waar bezoekers afhaken.</div>
+        : <FunnelChart f={f} todosHref={`/team/accounts/${accountId}/todos`} />}
+      {measured && !f.measured?.checkout && <p className="small" style={{ margin: 0 }}>De checkout wordt niet gemeten, daarom springt de trechter van winkelwagen naar aankoop. Voeg begin_checkout toe als secundaire conversie om te zien of bezoekers voor of in de checkout afhaken.</p>}
       {measured && (f.perCampaign ?? []).length > 0 && (
         <details>
           <summary style={{ cursor: 'pointer', fontSize: 14, fontWeight: 700 }}>Per campagne</summary>

@@ -128,7 +128,7 @@ export default async function Overzicht({ params, searchParams }: { params: { id
         </div>
       </section>
 
-      {ecom && <FunnelView f={a.funnel} />}
+      {ecom && <FunnelView f={a.funnel} accountId={a.id} />}
 
       <section className="two-col">
         <div className="col-main">
