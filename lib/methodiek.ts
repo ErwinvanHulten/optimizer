@@ -96,6 +96,12 @@ export const METHODIEK: Record<string, Methodiek> = {
   budget_reallocation: { groep: 3, sop: 'SOP Handle Budget Limited Campaigns', url: `${B}/sops/sop-handle-budget-limited-campaigns`,
     kern: 'Eerst verspilling weg, dan budget weghalen bij campagnes die 30 dagen onder break even zitten, nooit bij de beste campagne.',
     stappen: ['Controleer dat de zoektermen en N-gram uitsluitingen van de donor campagne zijn bijgewerkt.', 'Verlaag de donor met maximaal 30% en verhoog de ontvanger met maximaal x1,3.', 'Daarna twee weken niets aan beide campagnes wijzigen en de meting afwachten.'] },
+  budget_raise: { groep: 3, sop: 'SOP Handle Budget Limited Campaigns', url: `${B}/sops/sop-handle-budget-limited-campaigns`,
+    kern: 'Een winstgevende campagne die door budget wordt beperkt, verdient extra budget, in stappen van maximaal 20 tot 30%.',
+    stappen: ['Bespreek het extra budget met de klant, met de verwachte winst erbij.', 'Verhoog het dagbudget met maximaal 20 tot 30% per keer.', 'Laat de campagne daarna twee weken met rust en kijk of de ROAS boven break-even blijft.'] },
+  bidding_value: { groep: 3, sop: 'Bidding Strategy Reference', url: `${B}/references/bidding-strategy-reference`,
+    kern: 'Webshops met conversiewaarde sturen op waarde, niet op aantal.',
+    stappen: ['Controleer dat de aankoop met de juiste orderwaarde wordt gemeten.', 'Zet de campagne op Maximale conversiewaarde zonder doel.', 'Na 2 tot 4 weken een doel ROAS instellen dicht bij wat de campagne haalt, daarna stap voor stap richting break-even.'] },
   target_gap: { groep: 3, sop: 'Bid Strategy Health Checklist', url: `${B}/checklists/bid-strategy-health-checklist`,
     kern: 'Werkelijk binnen 20% van het target. Stappen van 5 tot 10%, nooit meer dan 20% tegelijk, niet tijdens leren.',
     stappen: ['Controleer dat de campagne niet in leren staat en de laatste 14 dagen niet is aangepast.', 'Pas het target aan met maximaal 10%.', 'Wacht een tot twee conversiecycli voor je opnieuw bijstuurt.'] },
@@ -141,7 +147,7 @@ export const ACTION_INFO: Record<ActionKey, { label: string; tier: Tier }> = {
 };
 
 // Regels die alleen draaien als ze per klant expliciet zijn aangezet (standaard uit)
-export const OPT_IN: string[] = ['pacing', 'targets'];
+export const OPT_IN: string[] = ['pacing', 'targets', 'profit_budget'];
 export function autoOn(key: string, prefs: { action_key: string; enabled: boolean }[] | null | undefined) {
   const row = (prefs ?? []).find((p) => p.action_key === key);
   return OPT_IN.includes(key) ? !!row?.enabled : row ? row.enabled : true;

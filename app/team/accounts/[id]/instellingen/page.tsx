@@ -24,6 +24,7 @@ export default async function Instellingen({ params, searchParams }: { params: {
   ];
   const optIn: [string, string, string][] = [
     ['pacing', 'Budget pacing richting maandbudget', 'Dagbudgetten bijsturen zodat het maandbudget precies op gaat. Binnen 10% wordt niets aangepast, maximaal 15% per keer, campagnes in de leerfase of met een wijziging in de laatste 7 dagen blijven buiten schot. Vereist een maandbudget bij de doelstelling.'],
+    ...(a.model === 'ecommerce' ? [['profit_budget', 'Budget naar winstgevende campagnes', 'Elke nacht hooguit één verschuiving van een campagne onder break-even naar een campagne die winst maakt en door budget wordt beperkt. Maximaal 25% van het donorbudget, de ontvanger hooguit x1,3, niet tijdens de leerfase of binnen 14 dagen na een eerdere wijziging. Vereist een ingevulde marge.'] as [string, string, string]] : []),
     ['targets', 'Doel ROAS en doel CPA automatisch bijstellen', 'Alleen bij campagnes met 30 of meer conversies in 30 dagen, buiten de leerfase, in stappen van 10% en hooguit eens per 14 dagen. Raad ik alleen aan voor accounts met stabiel volume.']
   ];
 
@@ -45,6 +46,13 @@ export default async function Instellingen({ params, searchParams }: { params: {
               <div className="field"><label htmlFor="target_roas">Target ROAS (%)</label><input id="target_roas" name="target_roas" inputMode="decimal" defaultValue={a.target_roas != null ? String(Math.round(Number(a.target_roas) * 100)) : ''} /></div>
               <div className="field"><label htmlFor="target_cpa">Target CPA (€)</label><input id="target_cpa" name="target_cpa" inputMode="decimal" defaultValue={a.target_cpa ?? ''} /></div>
             </div>
+            {a.model === 'ecommerce' && (
+              <label className="row" style={{ gap: 8, fontSize: 14 }}>
+                <input type="checkbox" name="value_incl_vat" defaultChecked={!!a.value_incl_vat} style={{ width: 18, height: 18 }} />
+                Conversiewaarde in Google Ads is inclusief btw
+              </label>
+            )}
+            {a.model === 'ecommerce' && <p className="small" style={{ margin: 0 }}>De marge is de brutomarge op de omzet exclusief btw. Daarmee rekent de Optimizer de break-even ROAS uit{marge ? `: nu ${Math.round(((a.value_incl_vat ? 1.21 : 1) / marge) * 100)}%` : ''}. Staat de waarde inclusief btw in Google Ads, vink dat dan aan, anders lijkt elke campagne winstgevender dan hij is.</p>}
             <div className="field"><label htmlFor="brand_terms">Merktermen (komma gescheiden)</label><input id="brand_terms" name="brand_terms" placeholder="merknaam, merknaam.nl, oude naam" defaultValue={a.brand_terms ?? ''} /></div>
             <button className="btn navy" type="submit" style={{ alignSelf: 'flex-start' }}>Opslaan</button>
           </form>

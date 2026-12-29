@@ -368,8 +368,19 @@ export async function execute(key: ActionKey, cid: string, card: Card, dry: bool
       const rn = rnCampaign(cid, String(id));
       if (key === 'troas') {
         const cur = Number(cp.maximize_conversion_value?.target_roas ?? cp.target_roas?.target_roas ?? 0);
-        if (!cur) throw new Error('Geen tROAS ingesteld op deze campagne');
-        const next = Math.round(cur * step * 100) / 100;
+        const wanted = Number(card.change?.to);
+        if (!cur) {
+          // Nog geen doel: alleen bij Maximale conversiewaarde een doel instellen
+          if (!card.change?.set_new || !(wanted > 0)) throw new Error('Geen doel ROAS ingesteld op deze campagne');
+          if (type !== 'MAXIMIZE_CONVERSION_VALUE') throw new Error('Deze campagne gebruikt geen Maximale conversiewaarde. Pas de biedstrategie handmatig aan.');
+          const next = Math.round(wanted * 100) / 100;
+          await c.campaigns.update([{ resource_name: rn, maximize_conversion_value: { target_roas: next } }], opts(dry));
+          return { description: `Doel ROAS ${cp.name} ingesteld op ${Math.round(next * 100)}%`, undo: { kind: 'campaign_update', items: [{ resource_name: rn, maximize_conversion_value: { target_roas: 0 } }] } };
+        }
+        // Exacte waarde (richting break-even), maar nooit meer dan 20% per stap
+        const next = card.change?.exact && wanted > 0
+          ? Math.round(Math.min(cur * 1.2, Math.max(cur * 0.8, wanted)) * 100) / 100
+          : Math.round(cur * step * 100) / 100;
         const path = type === 'TARGET_ROAS' ? 'target_roas' : 'maximize_conversion_value';
         await c.campaigns.update([{ resource_name: rn, [path]: { target_roas: next } }], opts(dry));
         return { description: `tROAS ${cp.name} ${Math.round(cur * 100)}% → ${Math.round(next * 100)}%`, undo: { kind: 'campaign_update', items: [{ resource_name: rn, [path]: { target_roas: cur } }] } };

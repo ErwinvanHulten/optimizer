@@ -7,6 +7,8 @@ import { runDetectors, scoreFrom, type Account, type Campaign } from './detector
 import { runSettingsChecks } from './detectors/settings';
 import { getSettings } from './gads-settings';
 import { methodiekFor } from './methodiek';
+import { breakEvenRoas } from './profit';
+import { updateProductLabels } from './products';
 import { runAutomations } from './automation';
 import { warningsFor } from './warnings';
 import { logEvent } from './events';
@@ -95,7 +97,7 @@ export async function runAccount(accountId: string, trigger: 'nacht' | 'handmati
     // Zoekwoorden, producten, uitsluitingen en lijstkoppelingen
     let extra: ExtraData | null = null;
     try {
-      extra = await getExtra(cid, rows.some((c) => c.status === 'ENABLED' && ['SHOPPING', 'PERFORMANCE_MAX'].includes(String(c.channel))));
+      extra = await getExtra(cid, rows.some((c) => c.status === 'ENABLED' && ['SHOPPING', 'PERFORMANCE_MAX'].includes(String(c.channel))), { marginLabel: acc.margin_label });
       await prog.set('zoekwoorden', `${nl(extra.activeKeywords?.length ?? 0)} zoekwoorden, ${nl(extra.products?.length ?? 0)} producten en ${nl((extra.negCampaign?.length ?? 0) + (extra.negShared?.length ?? 0))} uitsluitingen gecontroleerd`);
     } catch { await prog.set('zoekwoorden', 'Zoekwoorden en uitsluitingen konden niet worden opgehaald', 'fout'); }
 
@@ -136,6 +138,7 @@ export async function runAccount(accountId: string, trigger: 'nacht' | 'handmati
     const account: Account = {
       id: acc.id, naam: acc.naam, model: acc.model,
       marge: acc.marge != null ? Number(acc.marge) : null,
+      value_incl_vat: !!acc.value_incl_vat,
       budget_maand: acc.budget_maand != null ? Number(acc.budget_maand) : null,
       target_roas: acc.target_roas != null ? Number(acc.target_roas) : null,
       target_cpa: acc.target_cpa != null ? Number(acc.target_cpa) : null
@@ -176,9 +179,25 @@ export async function runAccount(accountId: string, trigger: 'nacht' | 'handmati
         campaigns: rows.map((c) => ({ campaign_id: c.campaign_id, name: c.name, channel: String(c.channel), status: String(c.status), conv30: c.conv30, cost30: c.cost30, value30: c.value30 })),
         aov: (() => { const cv = rows.reduce((t, c) => t + c.conv30, 0); return cv ? rows.reduce((t, c) => t + c.value30, 0) / cv : 0; })(),
         targetCpa: acc.target_cpa != null ? Number(acc.target_cpa) : null,
-        breakEven: acc.marge ? 1 / Number(acc.marge) : null
+        breakEven: breakEvenRoas(acc)
       }) : [])
     ].map((d) => ({ ...d, sop_url: d.sop_url ?? methodiekFor(d.detector)?.url ?? null }));
+
+    // Productlabels voor Shopping en PMax (e-commerce met marge)
+    let labelInfo: { total: number; winnaar: number; verlies: number; zonder_verkoop: number } | null = null;
+    if (model === 'ecommerce' && acc.marge && extra?.products?.length) {
+      const cv = rows.reduce((t, c) => t + c.conv30, 0);
+      const aov = cv ? rows.reduce((t, c) => t + c.value30, 0) / cv : 0;
+      try { labelInfo = await updateProductLabels(acc.id, extra.products, { marge: Number(acc.marge), value_incl_vat: !!acc.value_incl_vat }, aov); }
+      catch (e) { console.error('productlabels', e); }
+      if (labelInfo) await logEvent(acc.id, 'meting', `Productlabels bijgewerkt: ${labelInfo.winnaar} winnaars, ${labelInfo.verlies} verlies, ${labelInfo.zonder_verkoop} zonder verkoop`, { detail: `${labelInfo.total} producten met kosten in 30 dagen of in de rustperiode` });
+    }
+    if (acc.feed_fetched_at) {
+      for (const d of drafts) if (d.detector === 'product_waste') {
+        d.why_team = `Deze producten krijgen automatisch het label zonder_verkoop of verlies in custom label ${acc.feed_label ?? 4} via de productfeed van de Optimizer. Staat dat label uitgesloten in je Shopping en PMax campagnes, dan hoef je niets te doen: ze vallen er vanzelf uit en krijgen na 30 dagen een nieuwe kans. Zo niet, zie de pagina Producten.`;
+        d.prio = 'middel';
+      }
+    }
 
     // Labels aanvullen met wat er gevonden is
     const nConv = drafts.filter((d) => d.detector === 'primary_conversions').length;

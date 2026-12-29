@@ -5,6 +5,7 @@ import { eur, num, dateNl } from '@/lib/format';
 import { TeamHeader, scoreClass } from '../components';
 import { getStatus } from '@/lib/google-connection';
 import { LiveFeed, Counter, type FeedEvent } from '../live';
+import { breakEvenRoas, rendementOf } from '@/lib/profit';
 
 export const dynamic = 'force-dynamic';
 
@@ -115,7 +116,7 @@ export default async function TeamOverview() {
                     <tr>
                       <th scope="col" style={{ width: '24%' }}>Klant</th>
                       <th scope="col" style={{ width: '10%' }}>Bron</th>
-                      <th scope="col" style={{ width: '8%' }}>Score</th>
+                      <th scope="col" style={{ width: '8%' }}>Staat</th>
                       <th scope="col" style={{ width: '8%' }}>Acties</th>
                       <th scope="col" style={{ width: '26%' }}>Hoogste prioriteit</th>
                       <th scope="col" style={{ width: '13%' }}>30 dagen</th>
@@ -124,7 +125,8 @@ export default async function TeamOverview() {
                   </thead>
                   <tbody>
                     {rows.map(({ a, list, pot, t }) => {
-                      const be = a.marge ? 1 / Number(a.marge) : null;
+                      const be = breakEvenRoas(a);
+                      const rend = t ? rendementOf(t, a) : null;
                       const perf = !t ? '–' : a.model === 'ecommerce'
                         ? `ROAS ${num(t.cost ? t.value / t.cost : 0)}${be ? ` / ${num(be)}` : ''}`
                         : `CPA ${t.conv ? eur(t.cost / t.conv) : '–'}${a.target_cpa ? ` / ${eur(Number(a.target_cpa))}` : ''}`;
@@ -142,7 +144,7 @@ export default async function TeamOverview() {
                           <td><strong className={scoreClass(a.score)}>{a.score ?? '–'}</strong></td>
                           <td>{list.length}</td>
                           <td>{list[0] ? <><span className={`pill ${list[0].prio}`} style={{ marginRight: 6 }}>{list[0].prio}</span>{list[0].title}</> : <span className="small">Geen open acties</span>}</td>
-                          <td>{perf}</td>
+                          <td>{perf}{rend && rend.status !== 'onbekend' && <div><span className={`rend-mini ${rend.status}`}>{rend.label}</span></div>}{a.model === 'ecommerce' && !a.marge && <div className="small s-amber">marge ontbreekt</div>}</td>
                           <td><strong>{a.model === 'ecommerce' ? eur(pot) : '–'}</strong></td>
                         </tr>
                       );

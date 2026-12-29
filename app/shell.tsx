@@ -3,13 +3,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
-export type ShellAccount = { id: string; naam: string; score: number | null; status: string; letOp: boolean; taken: number; zoektermen: number; auto: number; fout: boolean };
+export type ShellAccount = { id: string; naam: string; model: string; score: number | null; status: string; letOp: boolean; taken: number; zoektermen: number; auto: number; fout: boolean };
 
 const P: Record<string, string> = {
   home: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
   taken: 'M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2',
   zoek: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-5-5',
   ads: 'M4 5h16v11H8l-4 4zM8 9h8M8 12h5',
+  box: 'M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8M12 13v8',
   bied: 'M4 19h16M7 16V10M12 16V6M17 16v-4',
   auto: 'M13 2 4 14h7l-1 8 9-12h-7z',
   log: 'M12 7v5l3 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z',
@@ -115,6 +116,7 @@ export function Sidebar({ accounts, appName, userName }: { accounts: ShellAccoun
             <Item href={base} icon="home" label="Overzicht" on={is('')} />
             <Item href={`${base}/todos`} icon="taken" label="Taken" on={is('todos', 'basis')} count={current.taken} />
             <Item href={`${base}/zoektermen`} icon="zoek" label="Zoektermen" on={is('zoektermen')} count={current.zoektermen} />
+            {current.model === 'ecommerce' && <Item href={`${base}/producten`} icon="box" label="Producten" on={is('producten')} />}
             <Item href={`${base}/teksten`} icon="ads" label="Advertenties" on={is('teksten', 'opzetten')} />
             <Item href={`${base}/biedstrategie`} icon="bied" label="Biedstrategie" on={is('biedstrategie')} />
             <Item href={`${base}/automatiseringen`} icon="auto" label="Automatiseringen" on={is('automatiseringen')} count={current.auto} tone="ok" />

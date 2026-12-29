@@ -8,7 +8,7 @@ import { logEvent } from './events';
 export const MAX_AUTO_PER_DAY = 5;
 export const MAX_AUTO_PER_NIGHT = MAX_AUTO_PER_DAY; // oude naam
 // Alleen in de nachtanalyse: hebben volledige dagdata nodig en mogen niet overdag schuiven
-export const NIGHT_ONLY: ActionKey[] = ['pacing', 'troas', 'tcpa'];
+export const NIGHT_ONLY: ActionKey[] = ['pacing', 'troas', 'tcpa', 'budget_shift'];
 
 // Begin van vandaag in Nederlandse tijd, als ISO tijdstip
 function startOfDayNl() {
@@ -126,7 +126,7 @@ export async function revertChange(changelogId: string, userId: string) {
 // Nachtrun: automatische acties voor dit account
 export async function runAutomations(accountId: string, opts: { nightly?: boolean; onlyKeys?: ActionKey[] } = {}) {
   const sb = supabaseAdmin();
-  const { data: acc } = await sb.from('accounts').select('id,automation_enabled').eq('id', accountId).single();
+  const { data: acc } = await sb.from('accounts').select('id,automation_enabled,model,marge').eq('id', accountId).single();
   if (!acc?.automation_enabled) return { applied: 0 };
   if (await globalStop()) return { applied: 0, errors: ['Noodstop staat aan'] };
   // Maximaal 5 automatische wijzigingen per dag, hoe vaak er ook geanalyseerd wordt
@@ -147,6 +147,14 @@ export async function runAutomations(accountId: string, opts: { nightly?: boolea
     if (NIGHT_ONLY.includes(key) && !opts.nightly) continue;
     // Targets: alleen met opt-in, bij 30+ conversies in 30 dagen. Leerfase en wijzigingen binnen 14 dagen blokkeert safetyBlock.
     const isTarget = key === 'troas' || key === 'tcpa';
+    if (isTarget && card.change?.set_new) continue; // een nieuw doel instellen gaat altijd via akkoord
+    if (key === 'budget_shift') {
+      // Budget naar winst: alleen e-commerce met marge, alleen herverdelen op basis van break-even, alleen met opt-in
+      if (!autoOn('profit_budget', prefs) || card.detector !== 'budget_reallocation' || acc.model !== 'ecommerce' || !acc.marge) continue;
+      try { await applyCard(card.id, 'auto', null); applied++; room--; }
+      catch (e) { errors.push(`${ACTION_INFO[key].label}: ${errorText(e)}`); }
+      continue;
+    }
     if (isTarget) { if (!targetsAuto || (conv30.get(String(card.campaign_id)) ?? 0) < 30) continue; }
     else if (ACTION_INFO[key].tier !== 'auto' || !autoOn(key, prefs)) continue;
     try { await applyCard(card.id, 'auto', null); applied++; room--; }

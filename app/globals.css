@@ -384,3 +384,21 @@ body{background:var(--bg);line-height:1.5;-webkit-font-smoothing:antialiased}
 .cv-badge.move{background:#fdf6e7;color:#8a5a0b}
 .cv-badge.count{background:var(--navy);color:#fff}
 .cv-more{display:flex;gap:12px;align-items:center;margin-top:6px}
+/* Rendement */
+.rend-chip{display:inline-flex;align-items:center;gap:8px;border-radius:999px;padding:4px 12px;min-height:36px;font-size:13px;font-weight:700;text-decoration:none;border:1px solid var(--line);background:#fff;color:var(--muted)}
+.rend-chip .dot{width:8px;height:8px}
+.rend-chip.winst{background:var(--greenbg);border-color:#bfe3cf;color:#1f5f3d}.rend-chip.winst .dot{background:var(--green)}
+.rend-chip.rond{background:#fdf6e7;border-color:#f3dfb4;color:#8a5a0b}.rend-chip.rond .dot{background:var(--orange)}
+.rend-chip.verlies{background:#fdecea;border-color:#f0b4ae;color:var(--red)}.rend-chip.verlies .dot{background:var(--red)}
+.rend-mini{display:inline-block;margin-top:4px;font-size:11px;font-weight:700;border-radius:999px;padding:1px 8px}
+.rend-mini.winst{background:var(--greenbg);color:#1f5f3d}.rend-mini.rond{background:#fdf6e7;color:#8a5a0b}.rend-mini.verlies{background:#fdecea;color:var(--red)}
+/* Producten */
+.copy-field{display:flex;gap:8px}
+.copy-field input{flex:1;min-width:0;font:inherit;font-size:13px;min-height:36px;border:1px solid var(--line2);border-radius:8px;padding:0 10px;background:#f9fafb;font-family:Menlo,Consolas,monospace}
+.steps{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;font-size:14px;line-height:1.5}
+.ready-item.sel{border-color:var(--navy);box-shadow:0 0 0 1px var(--navy)}
+.lab{display:inline-block;font-size:12px;font-weight:700;border-radius:999px;padding:2px 9px;background:var(--bg);white-space:nowrap}
+.lab-winnaar{background:var(--greenbg);color:#1f5f3d}
+.lab-verlies{background:#fdf6e7;color:#8a5a0b}
+.lab-zonder_verkoop{background:#fdecea;color:var(--red)}
+.ready-n.lab-winnaar{background:var(--greenbg);color:#1f5f3d}.ready-n.lab-verlies{background:#fdf6e7;color:#8a5a0b}.ready-n.lab-zonder_verkoop{background:#fdecea;color:var(--red)}

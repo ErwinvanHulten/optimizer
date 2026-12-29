@@ -245,8 +245,9 @@ export function errorText(e: unknown): string {
 }
 
 // Totalen over een periode, voor de meting na een wijziging
-export async function getPeriodTotals(cid: string, from: string, to: string, campaignId?: string | null) {
-  const where = campaignId ? ` AND campaign.id = ${Number(campaignId)}` : '';
+export async function getPeriodTotals(cid: string, from: string, to: string, campaignId?: string | string[] | null) {
+  const ids = (Array.isArray(campaignId) ? campaignId : campaignId ? [campaignId] : []).map(Number).filter((n) => n > 0);
+  const where = ids.length === 1 ? ` AND campaign.id = ${ids[0]}` : ids.length > 1 ? ` AND campaign.id IN (${ids.join(',')})` : '';
   const rows = await (await customer(cid)).query(`
     SELECT metrics.cost_micros, metrics.conversions, metrics.conversions_value
     FROM campaign

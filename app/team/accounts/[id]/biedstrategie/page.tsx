@@ -1,3 +1,4 @@
+import { breakEvenRoas } from '@/lib/profit';
 import Link from 'next/link';
 import { supabaseServer } from '@/lib/supabase/server';
 import { eur, num, pct } from '@/lib/format';
@@ -11,7 +12,7 @@ const MARGIN = 0.2, MIN_CONV = 30;
 export default async function Biedstrategie({ params }: { params: { id: string } }) {
   const sb = supabaseServer();
   const [{ data: a }, { data: camps }, { data: cards }, { data: prefs }, { data: log }] = await Promise.all([
-    sb.from('accounts').select('id,model,marge,target_cpa,target_roas').eq('id', params.id).single(),
+    sb.from('accounts').select('id,model,marge,value_incl_vat,target_cpa,target_roas').eq('id', params.id).single(),
     sb.from('campaign_stats').select('*').eq('account_id', params.id).eq('status', 'ENABLED').order('cost30', { ascending: false }),
     sb.from('action_cards').select('id,campaign_id,title,change').eq('account_id', params.id).eq('status', 'open').eq('detector', 'target_gap'),
     sb.from('account_automation').select('action_key,enabled').eq('account_id', params.id),
@@ -19,7 +20,7 @@ export default async function Biedstrategie({ params }: { params: { id: string }
   ]);
   if (!a) return null;
   const ecom = a.model === 'ecommerce';
-  const be = a.marge ? 1 / Number(a.marge) : null;
+  const be = breakEvenRoas(a);
   const auto = autoOn('targets', prefs);
   const cardBy = new Map((cards ?? []).map((c) => [String(c.campaign_id), c]));
   const lastChange = (id: string) => (log ?? []).find((l: any) => [...(l.details?.ids ?? []), l.baseline?.campaign_id].map(String).includes(id));

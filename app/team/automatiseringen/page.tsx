@@ -18,7 +18,8 @@ const UITLEG: Partial<Record<string, string>> = {
   link_lists: 'Nieuwe campagnes direct aan de lijsten Irrelevant, N-gram en Merk.',
   pacing: 'Dagbudgetten richting het maandbudget, maximaal 15% per keer.',
   targets: 'Doel ROAS of CPA in stappen van 10%, alleen bij 30+ conversies.',
-  budget_shift: 'Budget van campagnes onder break even naar campagnes erboven.',
+  budget_shift: 'Budget van campagnes onder break-even naar campagnes erboven.',
+  profit_budget: 'Elke nacht hooguit één budgetverschuiving naar een winstgevende campagne, alleen e-commerce met marge.',
   partners_off: 'Zoekpartners uit als ze slechter presteren.',
   conversions: 'Tussenstappen of dubbele metingen naar secundair.',
   irrelevant: 'Startlijst en vroeg signaal, na controle door een gebruiker.',
@@ -31,13 +32,28 @@ export default async function TeamAutomatiseringen() {
   await requireTeam();
   const sb = supabaseServer();
   const monthStart = new Date(); monthStart.setDate(1); monthStart.setHours(0, 0, 0, 0);
-  const [{ data: stop }, { data: accounts }, { data: prefs }, { data: log }, { data: feed }] = await Promise.all([
+  const since90 = new Date(Date.now() - 90 * 86400000).toISOString();
+  const [{ data: stop }, { data: accounts }, { data: prefs }, { data: log }, { data: feed }, { data: measured }] = await Promise.all([
     sb.from('app_settings').select('value').eq('key', 'automation_stop').maybeSingle(),
     sb.from('accounts').select('id,naam,automation_enabled,status').eq('status', 'active'),
     sb.from('account_automation').select('account_id,action_key,enabled'),
     sb.from('changelog').select('action_type,source,account_id,applied_at').gte('applied_at', monthStart.toISOString()).is('reverted_at', null).limit(10000),
-    sb.from('events').select('*').in('kind', ['auto', 'doorgevoerd', 'teruggedraaid']).order('created_at', { ascending: false }).limit(25)
+    sb.from('events').select('*').in('kind', ['auto', 'doorgevoerd', 'teruggedraaid']).order('created_at', { ascending: false }).limit(25),
+    sb.from('changelog').select('action_type,source,verdict,result').gte('applied_at', since90).not('verdict', 'is', null).limit(10000)
   ]);
+  // Wat elke regel oplevert: oordelen na 14 dagen, laatste 90 dagen
+  const effect = new Map<string, { n: number; werkt: number; gelijk: number; slechter: number; weinig: number; winst: number }>();
+  for (const m of measured ?? []) {
+    const k = String(m.action_type ?? 'overig');
+    const e = effect.get(k) ?? { n: 0, werkt: 0, gelijk: 0, slechter: 0, weinig: 0, winst: 0 };
+    const v = String(m.verdict);
+    e.n++;
+    if (v.startsWith('Werkt')) e.werkt++; else if (v.startsWith('Slechter')) e.slechter++; else if (v.startsWith('Te weinig') || v.startsWith('Geen baseline')) e.weinig++; else e.gelijk++;
+    const d = Number((m.result as any)?.diff);
+    if (isFinite(d)) e.winst += d;
+    effect.set(k, e);
+  }
+  const effectRows = [...effect.entries()].sort((a, b) => b[1].n - a[1].n);
   const stopped = stop?.value === true;
   const accs = accounts ?? [];
   const names = Object.fromEntries(accs.map((a) => [a.id, a.naam]));
@@ -47,9 +63,10 @@ export default async function TeamAutomatiseringen() {
   const rules: { key: string; label: string; tier: string }[] = [
     ...Object.entries(ACTION_INFO).filter(([, v]) => v.tier === 'auto').map(([k, v]) => ({ key: k, label: v.label, tier: OPT_IN.includes(k) ? 'optin' : 'auto' })),
     { key: 'targets', label: 'Doel ROAS en CPA automatisch bijstellen', tier: 'optin' },
+    { key: 'profit_budget', label: 'Budget naar winstgevende campagnes', tier: 'optin' },
     ...Object.entries(ACTION_INFO).filter(([, v]) => v.tier === 'akkoord').map(([k, v]) => ({ key: k, label: v.label, tier: 'akkoord' }))
   ];
-  const doneMonth = (key: string) => (log ?? []).filter((l) => (key === 'targets' ? ['troas', 'tcpa'].includes(String(l.action_type)) && l.source === 'auto' : l.action_type === key));
+  const doneMonth = (key: string) => (log ?? []).filter((l) => (key === 'targets' ? ['troas', 'tcpa'].includes(String(l.action_type)) && l.source === 'auto' : key === 'profit_budget' ? l.action_type === 'budget_shift' && l.source === 'auto' : l.action_type === key));
   const totalMonth = (log ?? []).filter((l) => l.source === 'auto' || l.source === 'app').length;
 
   return (
@@ -73,6 +90,36 @@ export default async function TeamAutomatiseringen() {
             <div><div className="stat-label">Klanten met automatisering aan</div><div className="stat">{autoAccs.length} <span style={{ fontSize: 16, color: '#c9cfdb' }}>van {accs.length}</span></div></div>
             <div><div className="stat-label">Status</div><div className="stat" style={{ color: stopped ? 'var(--orange)' : '#4cc38a', fontSize: 24 }}>{stopped ? 'Gestopt' : 'Draait'}</div></div>
           </div>
+        </section>
+
+        <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div className="row between">
+            <h2 style={{ fontSize: 18 }}>Wat het oplevert</h2>
+            <span className="small">Gemeten 14 dagen na elke wijziging, laatste 90 dagen</span>
+          </div>
+          {effectRows.length === 0 ? (
+            <p className="small" style={{ margin: 0 }}>Nog niets gemeten. Elke wijziging wordt 14 dagen na het doorvoeren vergeleken met de 14 dagen ervoor.</p>
+          ) : (
+            <div className="scroll">
+              <table className="t">
+                <thead><tr><th scope="col" style={{ width: '34%' }}>Actie</th><th scope="col">Gemeten</th><th scope="col">Werkt</th><th scope="col">Geen effect</th><th scope="col">Slechter</th><th scope="col">Te weinig data</th><th scope="col">Winst verschil</th></tr></thead>
+                <tbody>
+                  {effectRows.map(([k, e]) => (
+                    <tr key={k}>
+                      <th scope="row" style={{ fontWeight: 700 }}>{ACTION_INFO[k as ActionKey]?.label ?? k}</th>
+                      <td>{e.n}</td>
+                      <td className="s-green"><strong>{e.werkt}</strong></td>
+                      <td>{e.gelijk}</td>
+                      <td className={e.slechter ? 's-red' : ''}><strong>{e.slechter}</strong></td>
+                      <td className="small">{e.weinig}</td>
+                      <td><strong className={e.winst < 0 ? 's-red' : e.winst > 0 ? 's-green' : ''}>{e.winst ? `${e.winst > 0 ? '+ ' : ''}€ ${Math.round(e.winst).toLocaleString('nl-NL')}` : '–'}</strong><div className="small">per 14 dagen, e-commerce</div></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="small" style={{ margin: 0 }}>Drie keer op rij slechter voor dezelfde automatische actie op één account? Dan zet de Optimizer die actie voor dat account zelf uit en meldt dat in het logboek. De meting corrigeert niet voor seizoen of acties van de klant: lees het als richting, niet als bewijs.</p>
         </section>
 
         <section className="row" style={{ alignItems: 'flex-start', gap: 20 }}>

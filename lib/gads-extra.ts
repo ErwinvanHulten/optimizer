@@ -9,7 +9,7 @@ const day = (offset: number) => new Date(Date.now() - offset * 86400000).toISOSt
 export type KeywordRow = { rn: string; text: string; match: string; campaignId: string; campaignName: string; adGroupName: string; adGroupRn: string; qs: number | null; clicks: number; impressions: number; cost: number; conv: number; value: number };
 export type ActiveKeyword = { campaignId: string; campaignName: string; adGroupRn: string; text: string; match: string };
 export type ConvTerm = { term: string; campaignId: string; campaignName: string; adGroupRn: string; adGroupName: string; impressions: number; clicks: number; cost: number; conv: number; value: number; status: string };
-export type ProductRow = { id: string; title: string; clicks: number; cost: number; conv: number; value: number };
+export type ProductRow = { id: string; title: string; clicks: number; cost: number; conv: number; value: number; marginRaw?: string };
 export type NegCampaign = { rn: string; campaignId: string; campaignRn: string; text: string; match: string };
 export type NegShared = { rn: string; setRn: string; setName: string; text: string; match: string };
 export type ListLink = { setRn: string; setName: string; campaignId: string };
@@ -34,7 +34,8 @@ async function safe<T>(label: string, errors: string[], fn: () => Promise<T>): P
   }
 }
 
-export async function getExtra(cid: string, hasShopping: boolean): Promise<ExtraData> {
+export async function getExtra(cid: string, hasShopping: boolean, opts: { marginLabel?: number | null } = {}): Promise<ExtraData> {
+  const ml = opts.marginLabel != null && opts.marginLabel >= 0 && opts.marginLabel <= 4 ? opts.marginLabel : null;
   const c: any = await customer(cid);
   const errors: string[] = [];
   const from60 = day(60), to = day(1);
@@ -89,13 +90,13 @@ export async function getExtra(cid: string, hasShopping: boolean): Promise<Extra
     }),
     hasShopping ? safe('producten', errors, async () => {
       const rows = await c.query(`
-        SELECT segments.product_item_id, segments.product_title, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value
+        SELECT segments.product_item_id, segments.product_title, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value${ml != null ? `, segments.product_custom_attribute${ml}` : ''}
         FROM shopping_performance_view
         WHERE segments.date DURING LAST_30_DAYS AND metrics.cost_micros > 0`);
       const map = new Map<string, ProductRow>();
       for (const r of rows) {
         const id = String(r.segments?.product_item_id ?? '');
-        const cur = map.get(id) ?? { id, title: String(r.segments?.product_title || id), clicks: 0, cost: 0, conv: 0, value: 0 };
+        const cur = map.get(id) ?? { id, title: String(r.segments?.product_title || id), clicks: 0, cost: 0, conv: 0, value: 0, marginRaw: ml != null ? String((r.segments as any)?.[`product_custom_attribute${ml}`] ?? '') || undefined : undefined };
         cur.clicks += Number(r.metrics.clicks) || 0; cur.cost += micros(r.metrics.cost_micros); cur.conv += Number(r.metrics.conversions) || 0; cur.value += Number(r.metrics.conversions_value) || 0;
         map.set(id, cur);
       }

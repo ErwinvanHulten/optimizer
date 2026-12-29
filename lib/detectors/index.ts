@@ -3,10 +3,12 @@
 
 import type { CampaignRow, DailyRow, SearchTermRow, ConversionActionRow } from '../gads';
 import { eur, num, pct } from '../format';
+import { breakEvenRoas, profitOf, VAT } from '../profit';
 
 export type Account = {
   id: string; naam: string; model: 'ecommerce' | 'leadgen';
   marge: number | null; budget_maand: number | null; target_roas: number | null; target_cpa: number | null;
+  value_incl_vat?: boolean | null;
 };
 
 export type Campaign = CampaignRow & { cost14: number; conv14: number; value14: number };
@@ -53,8 +55,9 @@ const cpa = (c: number, conv: number) => (conv > 0 ? c / conv : Infinity);
 const enabled = (c: Campaign) => c.status === 'ENABLED';
 
 function breakEven(a: Account) {
-  return a.marge && a.marge > 0 ? 1 / a.marge : null;
+  return breakEvenRoas(a);
 }
+const exVat = (a: Account) => (a.value_incl_vat ? VAT : 1);
 
 // 1. Budget herverdelen van verliesgevende naar budgetbeperkte winnaars --------
 function budgetReallocation({ account, campaigns }: DetectorInput): CardDraft[] {
@@ -67,12 +70,31 @@ function budgetReallocation({ account, campaigns }: DetectorInput): CardDraft[] 
       .sort((a, b) => roas(b.value30, b.cost30) - roas(a.value30, a.cost30));
     const donors = campaigns.filter((c) => enabled(c) && c.cost30 >= R.donorMinCost && roas(c.value30, c.cost30) < be && c.budget_daily > 0 && !receivers.includes(c))
       .sort((a, b) => roas(a.value30, a.cost30) - roas(b.value30, b.cost30));
+    if (receivers.length && !donors.length) {
+      // Geen campagne om budget van te halen: winstgevende campagne verdient extra budget
+      const r = receivers[0];
+      const extra = round5(r.budget_daily * 0.2);
+      const rR = roas(r.value30, r.cost30);
+      const profit = extra * 30.4 * ((rR * R.marginalRoasFactor) / exVat(account) * (account.marge ?? 0) - 1);
+      if (profit <= 0) return [];
+      return [{
+        fingerprint: `budget_raise:${r.campaign_id}`, detector: 'budget_raise', module: 'Budget', prio: 'middel',
+        campaign_id: r.campaign_id, campaign_name: r.name,
+        title: `${r.name} maakt winst maar loopt tegen zijn budget aan`,
+        why_team: `ROAS ${num(rR)} bij een break-even van ${num(be)}, en ${pct(r.budget_lost_is)} van de vertoningen gaat verloren door budget. Er is geen campagne onder break-even om budget van te halen. Bespreek met de klant ${eur(extra)} per dag extra (20%). Extra budget levert meestal minder op dan het gemiddelde: gerekend met 60% van de huidige ROAS blijft er naar schatting ${eur(profit)} winst per maand over.`,
+        title_client: 'Meer budget voor een campagne die winst maakt',
+        why_client: `Deze campagne levert meer op dan hij kost, maar mist verkopen omdat het budget op is. Met ${eur(extra)} per dag extra verwachten we ${eur(profit)} extra winst per maand.`,
+        change_text: `${r.name}   budget ${eur(r.budget_daily)} → ${eur(r.budget_daily + extra)} per dag · ${pct(r.budget_lost_is)} verloren door budget`,
+        change: { type: 'info' }, sop_ref: 'SOP Handle Budget Limited Campaigns, stap 3',
+        impact_value: Math.round(profit), impact_label: `+ ${eur(profit)} winst / mnd`, confidence: r.conv30 >= 30 ? 'middel' : 'laag'
+      }];
+    }
     if (!receivers.length || !donors.length) return [];
     const r = receivers[0], d = donors[0];
     const shift = round5(Math.min(d.budget_daily * R.donorShare, r.budget_daily * R.receiverStepCap));
     const rR = roas(r.value30, r.cost30), dR = roas(d.value30, d.cost30);
     const deltaRevenue = shift * 30.4 * (rR * R.marginalRoasFactor - dR);
-    const profit = deltaRevenue * (account.marge ?? 0);
+    const profit = (deltaRevenue / exVat(account)) * (account.marge ?? 0);
     if (profit <= 0) return [];
     return [{
       fingerprint: `budget:${d.campaign_id}>${r.campaign_id}`, detector: 'budget_reallocation', module: 'Budget', prio: 'hoog',
@@ -200,8 +222,48 @@ function targetGaps({ account, campaigns }: DetectorInput): CardDraft[] {
   const out: CardDraft[] = [];
   const be = breakEven(account);
   for (const c of campaigns.filter(enabled)) {
+    if (c.target_roas && be && c.target_roas < be * 0.95 && c.conv30 >= 10) {
+      // Het doel zelf ligt onder break-even: Google mag dan verkopen met verlies inkopen
+      const next = Math.round(Math.min(be, c.target_roas * 1.2) * 100) / 100;
+      out.push({
+        fingerprint: `troas_be:${c.campaign_id}`, detector: 'target_gap', module: 'Biedingen', prio: 'hoog',
+        campaign_id: c.campaign_id, campaign_name: c.name,
+        title: `Doel ROAS van ${c.name} ligt onder break-even: verhoog van ${pct(c.target_roas)} naar ${pct(next)}`,
+        why_team: `Met een doel van ${pct(c.target_roas)} mag Google verkopen inkopen die geld kosten: break-even ligt op ${pct(be)}. ${next < be ? 'Een te grote sprong zet de campagne opnieuw in de leerfase, daarom gaat het in stappen van maximaal 20%. De volgende stap volgt na 14 dagen.' : 'Na deze stap staat het doel op break-even.'}`,
+        title_client: 'Niet meer bieden op verkopen die geld kosten', why_client: 'Het doel van deze campagne stond lager dan je winstgrens. We zetten het stap voor stap op een niveau waarop elke verkoop iets oplevert.',
+        change_text: `${c.name}   doel ROAS ${pct(c.target_roas)} → ${pct(next)} · break-even ${pct(be)}`,
+        change: { type: 'troas', campaign_id: c.campaign_id, from: c.target_roas, to: next, exact: true },
+        sop_ref: 'SOP Handle Budget Limited Campaigns, stap 4',
+        impact_value: Math.max(0, Math.round(-(profitOf(c.value30, c.cost30, account) ?? 0) * 0.3)), impact_label: 'Geen verkopen meer onder de winstgrens', confidence: 'hoog'
+      });
+    } else if (!c.target_roas && be && /MAXIMIZE_CONVERSION_VALUE/.test(String(c.bidding)) && c.conv30 >= 15 && roas(c.value30, c.cost30) < be) {
+      // Maximale conversiewaarde zonder doel en onder break-even: Google koopt alles wat waarde oplevert, ook met verlies
+      const actual30 = roas(c.value30, c.cost30);
+      const next = Math.round(Math.min(be, actual30 * 1.2) * 100) / 100;
+      out.push({
+        fingerprint: `troas_set:${c.campaign_id}`, detector: 'target_gap', module: 'Biedingen', prio: 'hoog',
+        campaign_id: c.campaign_id, campaign_name: c.name,
+        title: `${c.name} draait zonder doel onder break-even: zet een doel ROAS van ${pct(next)}`,
+        why_team: `Werkelijke ROAS over 30 dagen is ${num(actual30)} bij een break-even van ${num(be)}, zonder doel ROAS. Het doel start dicht bij wat de campagne nu haalt, zodat het volume niet in één keer wegvalt. Daarna gaat het in stappen richting break-even.`,
+        title_client: 'Een winstgrens instellen voor deze campagne', why_client: 'Deze campagne had geen ondergrens voor rendement. We stellen er een in, zodat Google gerichter kiest welke verkopen het waard zijn.',
+        change_text: `${c.name}   zonder doel → doel ROAS ${pct(next)} · break-even ${pct(be)}`,
+        change: { type: 'troas', campaign_id: c.campaign_id, from: null, to: next, set_new: true },
+        sop_ref: 'SOP Handle Budget Limited Campaigns, stap 4',
+        impact_value: Math.max(0, Math.round(-(profitOf(c.value30, c.cost30, account) ?? 0) * 0.3)), impact_label: 'Minder verlies, minder volume', confidence: 'middel'
+      });
+    } else if (be && account.model === 'ecommerce' && /^(MAXIMIZE_CONVERSIONS|TARGET_CPA)$/.test(String(c.bidding)) && c.conv30 >= 15 && c.value30 > 0) {
+      out.push({
+        fingerprint: `bid_value:${c.campaign_id}`, detector: 'bidding_value', module: 'Biedingen', prio: 'middel',
+        campaign_id: c.campaign_id, campaign_name: c.name,
+        title: `${c.name} biedt op aantal verkopen, niet op omzet`,
+        why_team: `Deze campagne gebruikt ${String(c.bidding).toLowerCase().replace(/_/g, ' ')}. Google ziet een verkoop van 10 euro dan als even waardevol als een van 500 euro. Met conversiewaarde in de meting (${eur(c.value30)} in 30 dagen) kan de campagne op winst sturen: zet hem op Maximale conversiewaarde, eerst zonder doel en na 2 tot 4 weken met een doel ROAS rond break-even (${pct(be)}).`,
+        change_text: `${c.name}   ${String(c.bidding).toLowerCase().replace(/_/g, ' ')} → maximale conversiewaarde`,
+        change: { type: 'info' }, sop_ref: 'Bidding Strategy Reference',
+        impact_value: 0, impact_label: 'Sturen op omzet en winst', confidence: 'middel'
+      });
+    }
     if (c.conv30 < RULES.targetMinConv) continue;
-    if (c.target_roas && be) {
+    if (c.target_roas && be && c.target_roas >= be * 0.95) {
       const actual14 = roas(c.value14, c.cost14);
       const actual30 = roas(c.value30, c.cost30);
       if (c.cost14 > 0 && actual14 < be) {
@@ -219,7 +281,7 @@ function targetGaps({ account, campaigns }: DetectorInput): CardDraft[] {
         });
       } else if (actual30 > c.target_roas * (1 + RULES.targetGap) && (c.budget_lost_is ?? 0) < RULES.budgetLostIsMin && actual30 > be * 1.3) {
         const next = c.target_roas * (1 - RULES.targetStep);
-        const gain = (c.value30 * (account.marge ?? 0) - c.cost30) * 0.1;
+        const gain = (profitOf(c.value30, c.cost30, account) ?? 0) * 0.1;
         if (gain > 0) out.push({
           fingerprint: `troas_down:${c.campaign_id}`, detector: 'target_gap', module: 'Biedingen', prio: 'middel',
           campaign_id: c.campaign_id, campaign_name: c.name,

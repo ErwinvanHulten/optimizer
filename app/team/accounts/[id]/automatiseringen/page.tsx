@@ -21,8 +21,9 @@ export default async function Automatiseringen({ params }: { params: { id: strin
   ]);
   if (!a) return null;
   const targetsOn = autoOn('targets', prefs);
-  const autoCards = orderCards((open ?? []).filter((c) => { const k = actionKeyFor(c); return k && (ACTION_INFO[k].tier === 'auto' || (targetsOn && (k === 'troas' || k === 'tcpa'))); }));
-  const on = (c: any) => { const k = actionKeyFor(c)!; return k === 'troas' || k === 'tcpa' ? targetsOn : autoOn(k, prefs); };
+  const budgetOn = autoOn('profit_budget', prefs);
+  const autoCards = orderCards((open ?? []).filter((c) => { const k = actionKeyFor(c); return k && (ACTION_INFO[k].tier === 'auto' || (targetsOn && (k === 'troas' || k === 'tcpa') && !c.change?.set_new) || (budgetOn && k === 'budget_shift' && c.detector === 'budget_reallocation')); }));
+  const on = (c: any) => { const k = actionKeyFor(c)!; return k === 'troas' || k === 'tcpa' ? targetsOn : k === 'budget_shift' ? budgetOn : autoOn(k, prefs); };
   const queued = autoCards.filter(on);
   const off = autoCards.filter((c) => !on(c));
   const base = `/team/accounts/${a.id}`;

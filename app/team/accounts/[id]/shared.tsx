@@ -10,6 +10,7 @@ export const MSG: Record<string, string> = {
   pending: 'De klant heeft de uitnodiging nog niet geaccepteerd.',
   linked: 'Gekoppeld! Het account doet nu mee in de motor.',
   automation: 'Instellingen voor automatisch doorvoeren opgeslagen.',
+  products_saved: 'Instellingen voor productlabels opgeslagen. De labels worden bij de volgende analyse bijgewerkt.',
   automation_run: 'Opgeslagen. Wat direct mocht, is meteen doorgevoerd. Je ziet het in het logboek.'
 };
 

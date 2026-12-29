@@ -4,6 +4,7 @@ import { eur, num, pct } from '@/lib/format';
 import { LiveFeed, Counter, AnalysisRun, type FeedEvent } from '../../../live';
 import { Flash, bucketOf, FunnelView } from './shared';
 import { actionKeyFor, ACTION_INFO } from '@/lib/methodiek';
+import { breakEvenRoas, profitOf } from '@/lib/profit';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -29,6 +30,8 @@ export default async function Overzicht({ params, searchParams }: { params: { id
   if (!a) return null;
   const ecom = a.model === 'ecommerce';
   const marge = a.marge != null ? Number(a.marge) : null;
+  const be = breakEvenRoas(a);
+  const pf = (v: number, c: number) => profitOf(v, c, a) ?? 0;
 
   // Periodecijfers uit de dagdata, met vergelijking met de periode ervoor waar die data er is
   const dates = [...new Set((daily ?? []).map((d) => String(d.date)))].sort();
@@ -95,8 +98,8 @@ export default async function Overzicht({ params, searchParams }: { params: { id
         <div className="kpi"><div className="stat-label">Conversies</div><div className="stat">{num(c.conv, 0)}</div>{delta(c.conv, pv?.conv)}</div>
         {ecom ? (
           <>
-            <div className="kpi"><div className="stat-label">ROAS{marge ? ` · break even ${num(1 / marge)}` : ''}</div><div className="stat" style={{ color: marge && roas < 1 / marge ? 'var(--red)' : undefined }}>{num(roas)}</div>{delta(roas, roasPrev)}</div>
-            <div className="kpi"><div className="stat-label">Brutowinst na ads</div><div className="stat">{marge ? eur(c.value * marge - c.cost) : '–'}</div>{marge && pv ? delta(c.value * marge - c.cost, pv.value * marge - pv.cost) : <span className="small">{marge ? '' : 'vul de marge in bij Instellingen'}</span>}</div>
+            <div className="kpi"><div className="stat-label">ROAS{be ? ` · break-even ${num(be)}` : ''}</div><div className="stat" style={{ color: be && roas < be ? 'var(--red)' : be && roas >= be * 1.1 ? 'var(--green)' : undefined }}>{num(roas)}</div>{delta(roas, roasPrev)}</div>
+            <div className="kpi"><div className="stat-label">Brutowinst na ads</div><div className="stat" style={{ color: marge && pf(c.value, c.cost) < 0 ? 'var(--red)' : undefined }}>{marge ? eur(pf(c.value, c.cost)) : '–'}</div>{marge && pv ? delta(pf(c.value, c.cost), pf(pv.value, pv.cost)) : <span className="small">{marge ? '' : 'vul de marge in bij Instellingen'}</span>}</div>
           </>
         ) : (
           <>
@@ -150,16 +153,17 @@ export default async function Overzicht({ params, searchParams }: { params: { id
           <table className="t">
             <thead><tr>
               <th scope="col" style={{ width: '30%' }}>Campagne</th><th scope="col" style={{ width: '12%' }}>Kosten</th><th scope="col" style={{ width: '10%' }}>Conv.</th>
-              <th scope="col" style={{ width: '12%' }}>{ecom ? 'ROAS' : 'CPA'}</th><th scope="col" style={{ width: '14%' }}>Target</th><th scope="col" style={{ width: '12%' }}>Budget / dag</th><th scope="col" style={{ width: '10%' }}>IS verloren budget</th>
+              <th scope="col" style={{ width: '12%' }}>{ecom ? 'ROAS' : 'CPA'}</th>{ecom && be && <th scope="col" style={{ width: '12%' }}>Winst</th>}<th scope="col" style={{ width: '14%' }}>Target</th><th scope="col" style={{ width: '12%' }}>Budget / dag</th><th scope="col" style={{ width: '10%' }}>IS verloren budget</th>
             </tr></thead>
             <tbody>
-              {cs.length === 0 && <tr><td colSpan={7} className="small">Nog geen data. Klik op Nu analyseren.</td></tr>}
+              {cs.length === 0 && <tr><td colSpan={ecom && be ? 8 : 7} className="small">Nog geen data. Klik op Nu analyseren.</td></tr>}
               {cs.map((x) => (
                 <tr key={x.campaign_id}>
                   <th scope="row" style={{ fontWeight: 400 }}><strong>{x.name}</strong><div className="small">{String(x.channel).toLowerCase()} · {String(x.status).toLowerCase()}{String(x.bidding_status ?? '').includes('LEARNING') ? ' · leerfase' : ''}</div></th>
                   <td>{eur(Number(x.cost30))}</td>
                   <td>{num(Number(x.conv30), 0)}</td>
-                  <td>{ecom ? num(Number(x.cost30) ? Number(x.value30) / Number(x.cost30) : 0) : (Number(x.conv30) ? eur(Number(x.cost30) / Number(x.conv30)) : '–')}</td>
+                  <td className={ecom && be && Number(x.cost30) > 0 ? (Number(x.value30) / Number(x.cost30) < be ? 's-red' : Number(x.value30) / Number(x.cost30) >= be * 1.1 ? 's-green' : '') : ''}>{ecom ? num(Number(x.cost30) ? Number(x.value30) / Number(x.cost30) : 0) : (Number(x.conv30) ? eur(Number(x.cost30) / Number(x.conv30)) : '–')}</td>
+                  {ecom && be && <td><strong className={pf(Number(x.value30), Number(x.cost30)) < 0 ? 's-red' : ''}>{eur(pf(Number(x.value30), Number(x.cost30)))}</strong></td>}
                   <td>{x.target_roas ? `tROAS ${pct(Number(x.target_roas))}` : x.target_cpa ? `tCPA ${eur(Number(x.target_cpa))}` : String(x.bidding).toLowerCase().replace(/_/g, ' ')}</td>
                   <td>{eur(Number(x.budget_daily))}</td>
                   <td>{x.budget_lost_is != null ? pct(Number(x.budget_lost_is)) : '–'}</td>

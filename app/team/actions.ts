@@ -23,6 +23,7 @@ function goalsFrom(fd: FormData) {
   return {
     model: String(fd.get('model') || 'ecommerce'),
     marge: numOrNull(fd.get('marge'), 100),
+    value_incl_vat: fd.get('value_incl_vat') === 'on',
     budget_maand: numOrNull(fd.get('budget_maand')),
     target_roas: numOrNull(fd.get('target_roas'), 100),
     target_cpa: numOrNull(fd.get('target_cpa')),
@@ -177,7 +178,7 @@ export async function saveAutomation(fd: FormData) {
   const sb = supabaseServer();
   const accountId = String(fd.get('account_id'));
   await sb.from('accounts').update({ automation_enabled: fd.get('automation_enabled') === 'on' }).eq('id', accountId);
-  const autoKeys = [...Object.entries(ACTION_INFO).filter(([, v]) => v.tier === 'auto').map(([k]) => k), 'targets'];
+  const autoKeys = [...Object.entries(ACTION_INFO).filter(([, v]) => v.tier === 'auto').map(([k]) => k), 'targets', 'profit_budget'];
   await sb.from('account_automation').upsert(autoKeys.map((k) => ({ account_id: accountId, action_key: k, enabled: fd.get(`a_${k}`) === 'on' })));
   // Wat direct mag, meteen doorvoeren
   let applied = 0;
@@ -405,4 +406,17 @@ export async function deleteAccountInline(accountId: string, typed: string): Pro
     revalidatePath('/team', 'layout');
     return { ok: true, message: `${a.naam} is verwijderd` };
   } catch (e) { return { ok: false, message: errorText(e) }; }
+}
+
+export async function saveProductSettings(fd: FormData) {
+  await requireTeam();
+  const id = String(fd.get('id'));
+  const fl = Number(fd.get('feed_label'));
+  const ml = String(fd.get('margin_label') ?? '');
+  await supabaseServer().from('accounts').update({
+    feed_label: fl >= 0 && fl <= 4 ? fl : 4,
+    margin_label: ml === '' ? null : Math.min(4, Math.max(0, Number(ml)))
+  }).eq('id', id);
+  revalidatePath(`/team/accounts/${id}`, 'layout');
+  redirect(`/team/accounts/${id}/producten?m=products_saved`);
 }
