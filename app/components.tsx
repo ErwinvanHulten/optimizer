@@ -1,5 +1,3 @@
-import Link from 'next/link';
-
 export const APP_NAME = process.env.NEXT_PUBLIC_APP_NAME || 'Optimizer';
 
 export function Logo({ dark = false }: { dark?: boolean }) {
@@ -11,21 +9,9 @@ export function Logo({ dark = false }: { dark?: boolean }) {
   );
 }
 
-export function TeamHeader({ active }: { active: 'overzicht' | 'nieuw' | 'account' | 'instellingen' | 'automatiseringen' }) {
-  return (
-    <header className="top">
-      <Link href="/team" style={{ display: 'flex', alignItems: 'center', textDecoration: 'none' }}>
-        <Logo /><span className="badge-app">{APP_NAME}</span>
-      </Link>
-      <nav className="nav" aria-label="Hoofdmenu">
-        <Link href="/team" className={active === 'overzicht' ? 'on' : ''}>Alle klanten</Link>
-        <Link href="/team/automatiseringen" className={active === 'automatiseringen' ? 'on' : ''}>Automatiseringen</Link>
-        <Link href="/team/accounts/new" className={active === 'nieuw' ? 'on' : ''}>Account toevoegen</Link>
-        <Link href="/team/instellingen" className={active === 'instellingen' ? 'on' : ''}>Instellingen</Link>
-        <form action="/auth/signout" method="post"><button type="submit">Uitloggen</button></form>
-      </nav>
-    </header>
-  );
+// De navigatie zit nu in de zijbalk (app/shell.tsx). Deze component blijft bestaan zodat oude imports niet breken.
+export function TeamHeader(_: { active: 'overzicht' | 'nieuw' | 'account' | 'instellingen' | 'automatiseringen' }) {
+  return null;
 }
 
 export function scoreClass(s: number | null | undefined) {

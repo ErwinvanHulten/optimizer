@@ -45,8 +45,8 @@ export function Tabs({ id, counts }: { id: string; counts: Record<string, number
 function AnalyseInner() {
   const { pending } = useFormStatus();
   return (
-    <button className="btn" type="submit" disabled={pending} aria-live="polite">
-      {pending ? <><span className="spinner" aria-hidden="true" /> Analyse loopt, dit duurt even…</> : 'Nu analyseren'}
+    <button className="btn sm" type="submit" disabled={pending} aria-live="polite">
+      {pending ? <><span className="spinner" aria-hidden="true" /> Analyse loopt…</> : 'Nu analyseren'}
     </button>
   );
 }

@@ -24,7 +24,7 @@ export default async function Todos({ params, searchParams }: { params: { id: st
       <Flash sp={searchParams} />
       <div className="row between">
         <div>
-          <h2 style={{ fontSize: 24 }}>To-do's</h2>
+          <h1 className="page-title">To-do's</h1>
           <p style={{ margin: '6px 0 0', color: 'var(--muted)' }}>Wat jouw akkoord of een handmatige actie nodig heeft. Belangrijkste bovenaan.</p>
         </div>
         <span className="small">{list.length} open</span>

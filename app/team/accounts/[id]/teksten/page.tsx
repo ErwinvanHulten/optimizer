@@ -28,7 +28,7 @@ export default async function Teksten({ params }: { params: { id: string } }) {
     <>
       <div className="row between" style={{ alignItems: 'flex-start' }}>
         <div>
-          <h2 style={{ fontSize: 24 }}>Teksten</h2>
+          <h1 className="page-title">Teksten</h1>
           <p style={{ margin: '6px 0 0', color: 'var(--muted)', maxWidth: 760 }}>
             Claude schrijft op basis van de website en het bedrijfsprofiel. Elke claim krijgt een citaat van de site, en de Optimizer controleert lengte, vorm en of dat citaat echt op de site staat. Niets komt in Google Ads zonder dat jij op Plaatsen klikt.
           </p>

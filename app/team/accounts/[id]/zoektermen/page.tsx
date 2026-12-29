@@ -44,7 +44,7 @@ export default async function Zoektermen({ params, searchParams }: { params: { i
   return (
     <>
       <div>
-        <h2 style={{ fontSize: 24 }}>Zoektermen</h2>
+        <h1 className="page-title">Zoektermen</h1>
         <p style={{ margin: '6px 0 0', color: 'var(--muted)', maxWidth: 780 }}>
           {grams.length
             ? <>De Optimizer vond <strong style={{ color: 'var(--navy)' }}>{grams.length} woordcombinaties</strong> die de afgelopen 30 dagen samen <strong style={{ color: 'var(--navy)' }}>{eur(total)}</strong> kostten zonder één conversie. Klap een woord open om de echte zoektermen te zien. Vink uit wat je wilt houden.</>

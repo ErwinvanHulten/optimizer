@@ -27,6 +27,7 @@ export default async function Instellingen({ params, searchParams }: { params: {
   return (
     <>
       <Flash sp={searchParams} />
+      <div className="page-head"><div><h1 className="page-title">Instellingen</h1><p className="page-sub">Bedrijfsprofiel, doelstelling en wat het systeem zelf mag doorvoeren.</p></div></div>
       <ProfileEditor accountId={a.id} initial={profile} />
       <section className="row" style={{ alignItems: 'flex-start', gap: 20 }}>
         <form action={saveGoals} className="card" style={{ flex: '1 1 360px', display: 'flex', flexDirection: 'column', gap: 14 }}>

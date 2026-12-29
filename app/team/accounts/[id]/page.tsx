@@ -63,70 +63,87 @@ export default async function Overzicht({ params, searchParams }: { params: { id
   const cs = showAll ? allCamps : allCamps.filter((x) => String(x.status) === 'ENABLED');
   const hidden = allCamps.length - allCamps.filter((x) => String(x.status) === 'ENABLED').length;
 
+  const basisN = inB('basis').length;
   return (
     <>
       <Flash sp={searchParams} />
 
-      <AnalysisRun accountId={a.id} initial={(runs ?? [])[0] ?? null} history={(runs ?? []) as any[]} />
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">Overzicht</h1>
+          <p className="page-sub">Resultaat van {a.naam} en wat er voor je klaarstaat.</p>
+        </div>
+        <nav className="seg" aria-label="Periode">
+          {Object.entries(PERIODS).map(([k, v]) => <Link key={k} href={`${base}?p=${k}`} className={k === pkey ? 'on' : ''} aria-current={k === pkey ? 'true' : undefined}>{v.label}</Link>)}
+        </nav>
+      </div>
 
-      {!a.basis_done_at && a.last_synced_at && inB('basis').length > 0 && (
-        <Link href={`${base}/basis`} className="cta-banner">
-          <div><strong>Start met Basis op orde</strong><div className="small">{inB('basis').length} instellingen die vanaf dag 1 goed moeten staan. Eén klik, en je ziet ze afvinken.</div></div>
-          <span className="btn">Naar Basis op orde →</span>
-        </Link>
-      )}
-
-      {a.last_synced_at && allCamps.filter((x) => String(x.status) === 'ENABLED').length === 0 && (
+      {a.last_synced_at && allCamps.filter((x) => String(x.status) === 'ENABLED').length === 0 ? (
         <Link href={`${base}/opzetten`} className="cta-banner">
           <div><strong>Dit account heeft nog geen actieve campagnes</strong><div className="small">Laat Claude vanuit de website een zoekcampagne voorstellen. Jij keurt alles goed, daarna staat hij gepauzeerd klaar.</div></div>
-          <span className="btn">Campagne opzetten →</span>
+          <span className="btn sm">Campagne opzetten</span>
         </Link>
-      )}
+      ) : !a.basis_done_at && a.last_synced_at && basisN > 0 ? (
+        <Link href={`${base}/basis`} className="cta-banner">
+          <div><strong>Begin met Basis op orde</strong><div className="small">{basisN} instellingen die vanaf dag 1 goed moeten staan. Eén klik, en je ziet ze afvinken.</div></div>
+          <span className="btn sm">Naar Basis op orde</span>
+        </Link>
+      ) : null}
 
-      <nav className="seg" aria-label="Periode">
-        {Object.entries(PERIODS).map(([k, v]) => <Link key={k} href={`${base}?p=${k}`} className={k === pkey ? 'on' : ''} aria-current={k === pkey ? 'true' : undefined}>{v.label}</Link>)}
-      </nav>
-
-      <section className="grid g4" aria-label={`Resultaat ${PERIODS[pkey].label}`}>
-        <div className="card kpi"><div className="stat-label">Kosten</div><div className="stat">{eur(c.cost)}</div>{delta(c.cost, pv?.cost)}</div>
-        <div className="card kpi"><div className="stat-label">Conversies</div><div className="stat">{num(c.conv, 0)}</div>{delta(c.conv, pv?.conv)}</div>
+      <section className="kpis" aria-label={`Resultaat ${PERIODS[pkey].label}`}>
+        <div className="kpi"><div className="stat-label">Kosten</div><div className="stat">{eur(c.cost)}</div>{delta(c.cost, pv?.cost)}</div>
+        <div className="kpi"><div className="stat-label">Conversies</div><div className="stat">{num(c.conv, 0)}</div>{delta(c.conv, pv?.conv)}</div>
         {ecom ? (
           <>
-            <div className="card kpi"><div className="stat-label">ROAS{marge ? ` · break even ${num(1 / marge)}` : ''}</div><div className="stat" style={{ color: marge && roas < 1 / marge ? 'var(--red)' : undefined }}>{num(roas)}</div>{delta(roas, roasPrev)}</div>
-            <div className="card kpi"><div className="stat-label">Brutowinst na ads</div><div className="stat">{marge ? eur(c.value * marge - c.cost) : '–'}</div>{marge && pv ? delta(c.value * marge - c.cost, pv.value * marge - pv.cost) : <span className="small">{marge ? '' : 'vul de marge in bij Instellingen'}</span>}</div>
+            <div className="kpi"><div className="stat-label">ROAS{marge ? ` · break even ${num(1 / marge)}` : ''}</div><div className="stat" style={{ color: marge && roas < 1 / marge ? 'var(--red)' : undefined }}>{num(roas)}</div>{delta(roas, roasPrev)}</div>
+            <div className="kpi"><div className="stat-label">Brutowinst na ads</div><div className="stat">{marge ? eur(c.value * marge - c.cost) : '–'}</div>{marge && pv ? delta(c.value * marge - c.cost, pv.value * marge - pv.cost) : <span className="small">{marge ? '' : 'vul de marge in bij Instellingen'}</span>}</div>
           </>
         ) : (
           <>
-            <div className="card kpi"><div className="stat-label">CPA{a.target_cpa ? ` · target ${eur(Number(a.target_cpa))}` : ''}</div><div className="stat">{c.conv ? eur(cpa) : '–'}</div>{delta(cpa, cpaPrev, false)}</div>
-            <div className="card kpi"><div className="stat-label">Budget per maand</div><div className="stat">{a.budget_maand ? eur(Number(a.budget_maand)) : '–'}</div></div>
+            <div className="kpi"><div className="stat-label">CPA{a.target_cpa ? ` · target ${eur(Number(a.target_cpa))}` : ''}</div><div className="stat">{c.conv ? eur(cpa) : '–'}</div>{delta(cpa, cpaPrev, false)}</div>
+            <div className="kpi"><div className="stat-label">Budget per maand</div><div className="stat">{a.budget_maand ? eur(Number(a.budget_maand)) : '–'}</div></div>
           </>
         )}
       </section>
 
-      {ecom && <FunnelView f={a.funnel} />}
-
-      <section className="grid g4" aria-label="Wat er klaarstaat">
-        <Link href={`${base}/basis`} className="card tile"><div className="stat-label">Basis op orde</div><div className="stat">{inB('basis').length ? inB('basis').length : '✓'}</div><div className="small">{inB('basis').length ? 'instellingen te doen' : a.last_synced_at ? 'alles staat goed' : 'na eerste analyse'}</div></Link>
-        <Link href={`${base}/todos`} className="card tile"><div className="stat-label">To-do's</div><div className="stat">{todos.length}</div><div className="small">{ecom && todoPot ? `samen ${eur(todoPot)} winst / mnd potentieel` : 'wachten op jouw akkoord'}</div></Link>
-        <Link href={`${base}/zoektermen`} className="card tile"><div className="stat-label">Zoektermen</div><div className="stat" style={{ color: ngramCost ? 'var(--orange)' : undefined }}>{ngramCost ? eur(ngramCost) : '✓'}</div><div className="small">{ngramCost ? `verspild aan ${ngram?.change?.ngrams?.length} woordcombinaties` : 'geen verspilling boven de drempel'}</div></Link>
-        <Link href={`${base}/automatiseringen`} className="card tile"><div className="stat-label">Automatiseringen</div><div className="stat">{autoQueued}</div><div className="small">{a.automation_enabled ? 'gepland voor vannacht' : 'automatisch staat uit'}</div></Link>
+      <section aria-label="Klaar voor jou">
+        <h2 className="sec-title">Klaar voor jou</h2>
+        <div className="ready">
+          <Link href={`${base}/todos`} className="ready-item">
+            <span className="ready-n">{todos.length + basisN || '✓'}</span>
+            <span><strong>Taken</strong><span className="small">{todos.length + basisN ? (ecom && todoPot ? `samen ${eur(todoPot)} winst per maand potentieel` : 'wachten op jouw akkoord') : a.last_synced_at ? 'niets open' : 'na de eerste analyse'}</span></span>
+          </Link>
+          <Link href={`${base}/zoektermen`} className="ready-item">
+            <span className={`ready-n ${ngramCost ? 'hot' : ''}`}>{ngramCost ? eur(ngramCost) : '✓'}</span>
+            <span><strong>Zoektermen</strong><span className="small">{ngramCost ? `verspild aan ${ngram?.change?.ngrams?.length} woordcombinaties` : 'geen verspilling boven de drempel'}</span></span>
+          </Link>
+          <Link href={`${base}/automatiseringen`} className="ready-item">
+            <span className="ready-n">{autoQueued}</span>
+            <span><strong>Automatiseringen</strong><span className="small">{a.automation_enabled ? 'gepland voor vannacht' : 'automatisch staat uit'}</span></span>
+          </Link>
+        </div>
       </section>
 
-      <section className="row" style={{ alignItems: 'stretch', gap: 16 }}>
-        <div className="card dark" style={{ flex: '1 1 280px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div className="stat-label">Deze maand voor {a.naam}</div>
-          <div><div className="stat"><Counter value={mChecks} accountId={a.id} liveKinds={['analyse', 'check']} /></div><div className="small" style={{ color: '#c9cfdb' }}>checks uitgevoerd</div></div>
-          <div><div className="stat"><Counter value={mChanges} accountId={a.id} liveKinds={['auto', 'doorgevoerd']} /></div><div className="small" style={{ color: '#c9cfdb' }}>wijzigingen doorgevoerd</div></div>
-          <div><div className="stat" style={{ color: 'var(--orange)' }}><Counter value={mBlocked} prefix="€ " accountId={a.id} liveKinds={['auto', 'doorgevoerd']} amount /></div><div className="small" style={{ color: '#c9cfdb' }}>verspilling geblokkeerd</div></div>
+      {ecom && <FunnelView f={a.funnel} />}
+
+      <section className="two-col">
+        <div className="col-main">
+          <AnalysisRun accountId={a.id} initial={(runs ?? [])[0] ?? null} history={(runs ?? []) as any[]} />
+          <LiveFeed initial={(feed ?? []) as FeedEvent[]} accountId={a.id} max={10} />
         </div>
-        <div style={{ flex: '999 1 520px', minWidth: 0 }}>
-          <LiveFeed initial={(feed ?? []) as FeedEvent[]} accountId={a.id} max={12} />
-        </div>
+        <aside className="col-side">
+          <div className="card month">
+            <h2 className="sec-title" style={{ margin: 0 }}>Deze maand</h2>
+            <div className="month-row"><span className="small">Checks uitgevoerd</span><strong><Counter value={mChecks} accountId={a.id} liveKinds={['analyse', 'check']} /></strong></div>
+            <div className="month-row"><span className="small">Wijzigingen doorgevoerd</span><strong><Counter value={mChanges} accountId={a.id} liveKinds={['auto', 'doorgevoerd']} /></strong></div>
+            <div className="month-row"><span className="small">Verspilling geblokkeerd</span><strong className="accent"><Counter value={mBlocked} prefix="€ " accountId={a.id} liveKinds={['auto', 'doorgevoerd']} amount /></strong></div>
+          </div>
+        </aside>
       </section>
 
       <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div className="row between">
-          <h2 style={{ fontSize: 18 }}>{showAll ? 'Alle campagnes' : 'Actieve campagnes'}, laatste 30 dagen</h2>
+          <h2 className="sec-title" style={{ margin: 0 }}>{showAll ? 'Alle campagnes' : 'Actieve campagnes'} <span className="small">laatste 30 dagen</span></h2>
           {hidden > 0 && <Link href={showAll ? `${base}?p=${pkey}` : `${base}?p=${pkey}&alle=1`} className="small">{showAll ? 'Alleen actieve tonen' : `Toon ook ${hidden} gepauzeerde`}</Link>}
         </div>
         <div className="scroll">

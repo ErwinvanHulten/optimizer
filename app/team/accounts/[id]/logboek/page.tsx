@@ -12,7 +12,7 @@ export default async function Logboek({ params }: { params: { id: string } }) {
   return (
     <>
       <div>
-        <h2 style={{ fontSize: 24 }}>Logboek</h2>
+        <h1 className="page-title">Logboek</h1>
         <p style={{ margin: '6px 0 0', color: 'var(--muted)' }}>Alles wat er in Google Ads is veranderd, en na 14 dagen het gemeten effect.</p>
       </div>
       <div className="scroll">

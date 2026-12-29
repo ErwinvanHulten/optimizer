@@ -26,7 +26,7 @@ export default async function Basis({ params }: { params: { id: string } }) {
   return (
     <>
       <div>
-        <h2 style={{ fontSize: 24 }}>Basis op orde</h2>
+        <h1 className="page-title">Basis op orde</h1>
         <p style={{ margin: '6px 0 0', color: 'var(--muted)', maxWidth: 760 }}>
           Instellingen die vanaf dag 1 goed moeten staan, volgens de PPC OS methodiek. De automatische punten zet de Optimizer in één keer goed. Elke wijziging komt in het logboek en is terug te draaien.
         </p>

@@ -99,7 +99,7 @@ export default async function TeamOverview() {
         <section className="grid g4" aria-label="Kerncijfers">
           <div className="card"><div className="stat-label">Accounts in de motor</div><div className="stat">{accs.length}</div><div className="small">{intern} intern · {accs.length - intern} extern</div></div>
           <div className="card"><div className="stat-label">Open acties</div><div className="stat">{open.length}</div><div className="small">{kritiek} kritiek</div></div>
-          <div className="card dark"><div className="stat-label">Potentiële extra brutowinst</div><div className="stat" style={{ color: 'var(--orange)' }}>{eur(potTotal)} <span style={{ fontSize: 15, color: '#c9cfdb' }}>/ mnd</span></div><div className="small" style={{ color: '#c9cfdb' }}>e-commerce, berekend op marge per klant</div></div>
+          <div className="card"><div className="stat-label">Potentiële extra brutowinst</div><div className="stat" style={{ color: '#b07a17' }}>{eur(potTotal)} <span style={{ fontSize: 15, color: 'var(--muted)' }}>/ mnd</span></div><div className="small">e-commerce, berekend op marge per klant</div></div>
           <div className="card"><div className="stat-label">Doorgevoerd deze maand</div><div className="stat s-green">{applied?.length ?? 0}</div><div className="small">gemeten na 14 dagen</div></div>
         </section>
 

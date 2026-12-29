@@ -48,7 +48,7 @@ export default async function Automatiseringen({ params }: { params: { id: strin
     <>
       <div className="row between" style={{ alignItems: 'flex-start' }}>
         <div>
-          <h2 style={{ fontSize: 24 }}>Automatiseringen</h2>
+          <h1 className="page-title">Automatiseringen</h1>
           <p style={{ margin: '6px 0 0', color: 'var(--muted)', maxWidth: 720 }}>
             Wat de Optimizer zelf doet. Elke nacht tussen 02:00 en 06:00 analyseert hij het account en voert hij maximaal {MAX_AUTO_PER_NIGHT} veilige wijzigingen door. Bod en budget gaan nooit automatisch, die staan bij To-do's.
           </p>

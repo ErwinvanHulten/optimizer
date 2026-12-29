@@ -13,7 +13,7 @@ export default async function Opzetten({ params }: { params: { id: string } }) {
   return (
     <>
       <div>
-        <h2 style={{ fontSize: 24 }}>Nieuwe zoekcampagne opzetten</h2>
+        <h1 className="page-title">Nieuwe zoekcampagne opzetten</h1>
         <p style={{ margin: '6px 0 0', color: 'var(--muted)', maxWidth: 760 }}>
           Voor accounts zonder campagnes, of om een nieuwe zoekcampagne toe te voegen. Claude stelt de structuur en teksten voor vanuit de website, jij keurt alles goed, en de Optimizer zet de campagne gepauzeerd klaar met de instellingen uit Basis op orde.
         </p>

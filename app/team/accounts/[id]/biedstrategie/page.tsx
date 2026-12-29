@@ -50,7 +50,7 @@ export default async function Biedstrategie({ params }: { params: { id: string }
     <>
       <div className="row between" style={{ alignItems: 'flex-start' }}>
         <div>
-          <h2 style={{ fontSize: 24 }}>Biedstrategie</h2>
+          <h1 className="page-title">Biedstrategie</h1>
           <p style={{ margin: '6px 0 0', color: 'var(--muted)', maxWidth: 760 }}>
             Elke analyse vergelijkt per campagne het resultaat van de laatste 14 dagen met het target{ecom && be ? ` en met je break even ROAS van ${num(be)}` : ''}. Binnen 20% is gezond. Daarbuiten stelt de Optimizer een stap van 10% voor, nooit tijdens de leerfase en niet binnen 14 dagen na een vorige wijziging.
           </p>

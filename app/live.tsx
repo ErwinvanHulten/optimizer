@@ -126,25 +126,21 @@ export function PulseStatus({ status, text, lastPulse, lastSync, accountId }: { 
   const [pending, start] = useTransition();
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t); }, []);
-  const d = new Date(now);
-  const h = d.getHours();
+  const h = new Date(now).getHours();
   const next = h >= 6 && h < 22 ? `${String(h + 1).padStart(2, '0')}:07` : '07:07';
   const last = lastPulse ?? lastSync;
   const warn = status === 'let_op';
   return (
-    <div className={`pulse-bar ${warn ? 'warn' : ''}`}>
+    <div className={`status-line ${warn ? 'warn' : ''}`} title={`Uurcheck tussen 06:00 en 22:00, volgende om ${next}. Nachtanalyse tussen 02:00 en 06:00.${text ? `\n${text}` : ''}`}>
       <span className="pulse" aria-hidden="true" />
       <strong>{warn ? 'Let op' : 'Bewaakt'}</strong>
-      {text && <span className="pulse-text">{text}</span>}
-      <span className="small" style={{ marginLeft: 'auto' }}>
-        {last ? `laatste check ${ago(last, now)}` : 'nog niet gecheckt'} · volgende check {next} · nachtanalyse tussen 02:00 en 06:00
-      </span>
+      <span className="small">{last ? `check ${ago(last, now)}` : 'nog niet gecheckt'}</span>
       {accountId && (
         <button className="linkbtn" disabled={pending} onClick={() => { setErr(null); start(async () => { const r = await pulseNowInline(accountId); if (!r.ok) setErr(r.message); }); }}>
-          {pending ? 'Bezig met checken…' : 'Nu checken'}
+          {pending ? 'Checken…' : 'Nu checken'}
         </button>
       )}
-      {err && <span className="small" style={{ flexBasis: '100%' }}>{err}</span>}
+      {err && <span className="status-err" role="status">{err}</span>}
     </div>
   );
 }
