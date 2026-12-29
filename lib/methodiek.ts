@@ -20,6 +20,9 @@ export const METHODIEK: Record<string, Methodiek> = {
     kern: 'Afgekeurde producten doen niet mee in Shopping en PMax.',
     stappen: ['Merchant Center > Diagnose > Problemen met items: download het rapport.', 'Ontbrekende GTIN: aanvullen vanuit verpakking of fabrikant. Alleen bij maatwerk producten identifier_exists op false.', 'Prijs of voorraad wijkt af: feed vaker laten ophalen en automatische itemupdates aanzetten.', 'Los het op in de bron of via een aanvullende feed (Channable), niet met losse handmatige aanpassingen.'] },
 
+  rsa_weak: { groep: 2, sop: 'SOP Write Compelling RSAs', url: `${B}/sops/sop-write-compelling-rsas`,
+    kern: 'Een advertentie met zwakke sterkte krijgt minder vertoningen en betaalt meer per klik.',
+    stappen: ['Open de tab Teksten en laat Claude een nieuwe advertentie schrijven op basis van de website.', 'Controleer elke kop en de bron eronder: alleen claims die op de site staan.', 'Plaats de nieuwe advertentie; de oude gaat op pauze, zodat er één advertentie per groep blijft.'] },
   lists_unlinked: { groep: 1, sop: 'SOP Build Search Campaign Structure', url: `${B}/sops/sop-build-search-campaign-structure`,
     kern: 'Gedeelde uitsluitingslijsten werken alleen voor campagnes die eraan gekoppeld zijn.',
     stappen: ['Koppel Irrelevant en N-gram aan alle zoek, Shopping en PMax campagnes.', 'Koppel de merklijst alleen aan niet merk zoekcampagnes, nooit aan de merkcampagne.', 'Check bij elke nieuwe campagne of de koppelingen er direct op staan.'] },
@@ -109,7 +112,8 @@ export const methodiekFor = (detector: string): Methodiek | undefined => METHODI
 // Welke kaarten de app zelf kan doorvoeren, en op welk niveau
 export type ActionKey = 'apps' | 'display_off' | 'ngram' | 'brand_negatives' | 'geo' | 'pmax_automation' | 'rotation'
   | 'budget_shift' | 'troas' | 'tcpa' | 'partners_off' | 'conversions' | 'irrelevant'
-  | 'link_lists' | 'pacing' | 'add_keywords' | 'pause_keywords' | 'remove_conflicts';
+  | 'link_lists' | 'pacing' | 'add_keywords' | 'pause_keywords' | 'remove_conflicts'
+  | 'create_rsa' | 'create_sitelinks' | 'create_callouts' | 'create_campaign';
 
 export const ACTION_INFO: Record<ActionKey, { label: string; tier: Tier }> = {
   apps: { label: 'Mobiele apps uitsluiten', tier: 'auto' },
@@ -129,7 +133,11 @@ export const ACTION_INFO: Record<ActionKey, { label: string; tier: Tier }> = {
   pacing: { label: 'Budget pacing richting maandbudget', tier: 'auto' },
   add_keywords: { label: 'Converterende zoektermen als zoekwoord', tier: 'akkoord' },
   pause_keywords: { label: 'Zoekwoorden zonder conversie pauzeren', tier: 'akkoord' },
-  remove_conflicts: { label: 'Blokkerende uitsluitingen weghalen', tier: 'akkoord' }
+  remove_conflicts: { label: 'Blokkerende uitsluitingen weghalen', tier: 'akkoord' },
+  create_rsa: { label: 'Nieuwe advertentie plaatsen', tier: 'akkoord' },
+  create_sitelinks: { label: 'Sitelinks plaatsen', tier: 'akkoord' },
+  create_callouts: { label: 'Callouts plaatsen', tier: 'akkoord' },
+  create_campaign: { label: 'Nieuwe zoekcampagne klaarzetten', tier: 'akkoord' }
 };
 
 // Regels die alleen draaien als ze per klant expliciet zijn aangezet (standaard uit)

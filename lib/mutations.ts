@@ -11,8 +11,10 @@ export type Undo =
   | { kind: 'adgroup_update'; items: Record<string, unknown>[] }
   | { kind: 'budget_update'; items: Record<string, unknown>[] }
   | { kind: 'conversion_update'; items: Record<string, unknown>[] }
-  | { kind: 'remove'; customerNegatives?: string[]; sharedCriteria?: string[]; campaignSharedSets?: string[]; adGroupCriteria?: string[] }
+  | { kind: 'remove'; customerNegatives?: string[]; sharedCriteria?: string[]; campaignSharedSets?: string[]; adGroupCriteria?: string[]; customerAssets?: string[] }
   | { kind: 'criterion_update'; items: Record<string, unknown>[] }
+  | { kind: 'rsa_replace'; remove: string[]; enable: string[] }
+  | { kind: 'campaign_remove'; campaigns: string[]; budgets: string[] }
   | { kind: 'recreate'; campaignNegatives: { campaign: string; text: string; match: string }[]; sharedCriteria: { set: string; text: string; match: string }[] };
 
 const name = (e: Record<string | number, string | number>, v: unknown) => (typeof v === 'number' ? String(e[v] ?? v) : String(v ?? ''));
@@ -228,6 +230,90 @@ export async function execute(key: ActionKey, cid: string, card: Card, dry: bool
       return { description: `${kws.length} zoekwoorden zonder conversie gepauzeerd`, undo: { kind: 'criterion_update', items: kws.map((k) => ({ resource_name: k.rn, status: enums.AdGroupCriterionStatus.ENABLED })) }, details: { paused: kws.map((k) => k.text) } };
     }
 
+    case 'create_rsa': {
+      // Eén advertentie per groep (PPC OS): de nieuwe komt erbij, de huidige actieve RSA's gaan op pauze
+      const d = card.change ?? {};
+      const h = (d.headlines ?? []).map((x: any) => String(x.text ?? x).trim()).filter(Boolean);
+      const desc = (d.descriptions ?? []).map((x: any) => String(x.text ?? x).trim()).filter(Boolean);
+      if (h.length < 3 || desc.length < 2) throw new Error('Minimaal 3 koppen en 2 beschrijvingen nodig');
+      if (h.some((t: string) => t.length > 30) || desc.some((t: string) => t.length > 90)) throw new Error('Een kop of beschrijving is te lang');
+      const res = await c.adGroupAds.create([{
+        ad_group: d.adGroupRn, status: enums.AdGroupAdStatus.ENABLED,
+        ad: { final_urls: [d.finalUrl], responsive_search_ad: { headlines: h.map((text: string) => ({ text })), descriptions: desc.map((text: string) => ({ text })), path1: d.path1 || undefined, path2: d.path2 || undefined } }
+      }], opts(dry));
+      const made = okNames(res);
+      const old: string[] = d.replace === false ? [] : (d.pauseAds ?? []);
+      if (old.length && !dry) await c.adGroupAds.update(old.map((rn: string) => ({ resource_name: rn, status: enums.AdGroupAdStatus.PAUSED })));
+      return { description: `Nieuwe advertentie geplaatst in ${d.adGroupName ?? 'advertentiegroep'} (${h.length} koppen, ${desc.length} beschrijvingen)${old.length ? `, ${old.length} oude op pauze` : ''}`, undo: { kind: 'rsa_replace', remove: made, enable: old } };
+    }
+
+    case 'create_sitelinks':
+    case 'create_callouts': {
+      const items: any[] = card.change?.items ?? [];
+      if (!items.length) throw new Error('Geen extensies gekozen');
+      const isLink = key === 'create_sitelinks';
+      const assets = isLink
+        ? items.map((s) => ({ final_urls: [s.url], sitelink_asset: { link_text: s.text, description1: s.d1 || undefined, description2: s.d2 || undefined } }))
+        : items.map((s) => ({ callout_asset: { callout_text: s.text } }));
+      if (dry) { await c.assets.create(assets, opts(true)); return { description: 'Proefrun', undo: null }; }
+      const made = okNames(await c.assets.create(assets));
+      const linkRes = await c.customerAssets.create(made.map((asset: string) => ({ asset, field_type: isLink ? enums.AssetFieldType.SITELINK : enums.AssetFieldType.CALLOUT })), { partial_failure: true });
+      return { description: `${made.length} ${isLink ? 'sitelinks' : 'callouts'} toegevoegd op accountniveau`, undo: { kind: 'remove', customerAssets: okNames(linkRes) } as any };
+    }
+
+    case 'create_campaign': {
+      // Nieuwe zoekcampagne volgens PPC OS: gepauzeerd, alleen Google zoeken, locatie op aanwezigheid, zonder target starten,
+      // woordgroep en exact zolang er geen data is, uitsluitingslijsten gekoppeld. Gaat er iets mis, dan wordt alles weer verwijderd.
+      const p = card.change ?? {};
+      const groups: { name: string; finalUrl: string; keywords: string[]; rsa?: any }[] = p.adGroups ?? [];
+      if (!groups.length) throw new Error('Geen advertentiegroepen in het plan');
+      if (dry) return { description: 'Proefrun overgeslagen voor nieuwe campagnes', undo: null };
+      const GEO: Record<string, number> = { NL: 2528, BE: 2056, DE: 2276, FR: 2250, GB: 2826, AT: 2040, LU: 2442 };
+      const LANG: Record<string, number> = { nl: 1010, de: 1001, en: 1000, fr: 1002 };
+      const stamp = new Date().toISOString().slice(0, 10);
+      const budgetRn = okNames(await c.campaignBudgets.create([{ name: `${p.campaignName} budget ${stamp} ${Math.random().toString(36).slice(2, 6)}`, amount_micros: Math.round(Number(p.dailyBudget) * 1e6), delivery_method: enums.BudgetDeliveryMethod.STANDARD, explicitly_shared: false }]))[0];
+      let campaignRn = '';
+      try {
+        campaignRn = okNames(await c.campaigns.create([{
+          name: p.campaignName, status: enums.CampaignStatus.PAUSED, advertising_channel_type: enums.AdvertisingChannelType.SEARCH, campaign_budget: budgetRn,
+          network_settings: { target_google_search: true, target_search_network: false, target_content_network: false, target_partner_search_network: false },
+          geo_target_type_setting: { positive_geo_target_type: enums.PositiveGeoTargetType.PRESENCE },
+          contains_eu_political_advertising: enums.EuPoliticalAdvertisingStatus.DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING,
+          ...(p.model === 'leadgen' ? { maximize_conversions: {} } : { maximize_conversion_value: {} })
+        }]))[0];
+        const crit = [
+          ...(p.countries ?? ['NL']).filter((x: string) => GEO[x]).map((x: string) => ({ campaign: campaignRn, location: { geo_target_constant: `geoTargetConstants/${GEO[x]}` } })),
+          ...(LANG[p.language ?? 'nl'] ? [{ campaign: campaignRn, language: { language_constant: `languageConstants/${LANG[p.language ?? 'nl']}` } }] : [])
+        ];
+        if (crit.length) await c.campaignCriteria.create(crit);
+        for (const g of groups) {
+          const agRn = okNames(await c.adGroups.create([{ name: g.name, campaign: campaignRn, status: enums.AdGroupStatus.ENABLED, type: enums.AdGroupType.SEARCH_STANDARD }]))[0];
+          const kws = g.keywords.flatMap((k) => [
+            { ad_group: agRn, status: enums.AdGroupCriterionStatus.ENABLED, keyword: { text: k, match_type: enums.KeywordMatchType.PHRASE } },
+            { ad_group: agRn, status: enums.AdGroupCriterionStatus.ENABLED, keyword: { text: k, match_type: enums.KeywordMatchType.EXACT } }
+          ]);
+          if (kws.length) await c.adGroupCriteria.create(kws, { partial_failure: true });
+          if (g.rsa?.headlines?.length >= 3) {
+            await c.adGroupAds.create([{ ad_group: agRn, status: enums.AdGroupAdStatus.ENABLED, ad: { final_urls: [g.finalUrl], responsive_search_ad: {
+              headlines: g.rsa.headlines.map((x: any) => ({ text: String(x.text ?? x).slice(0, 30) })), descriptions: g.rsa.descriptions.map((x: any) => ({ text: String(x.text ?? x).slice(0, 90) })),
+              path1: g.rsa.path1 || undefined, path2: g.rsa.path2 || undefined } } }]);
+          }
+        }
+        // Bestaande uitsluitingslijsten koppelen: Irrelevant, N-gram en Merk (dit is een niet merk campagne)
+        const sets = await c.query(`SELECT shared_set.resource_name, shared_set.name FROM shared_set WHERE shared_set.type = 'NEGATIVE_KEYWORDS' AND shared_set.status = 'ENABLED'`);
+        const want = sets.filter((s: any) => ['Irrelevant', 'Niet converterend (N-gram)', 'Merk uitsluitingen'].includes(String(s.shared_set.name)));
+        if (want.length) await c.campaignSharedSets.create(want.map((s: any) => ({ campaign: campaignRn, shared_set: s.shared_set.resource_name })), { partial_failure: true });
+      } catch (e) {
+        if (campaignRn) await c.campaigns.remove([campaignRn]).catch(() => null);
+        await c.campaignBudgets.remove([budgetRn]).catch(() => null);
+        throw e;
+      }
+      return {
+        description: `Zoekcampagne "${p.campaignName}" klaargezet (gepauzeerd): ${groups.length} advertentiegroepen, ${groups.reduce((t, g) => t + g.keywords.length, 0)} zoekwoorden, budget ${p.dailyBudget} euro per dag`,
+        undo: { kind: 'campaign_remove', campaigns: [campaignRn], budgets: [budgetRn] }, details: { campaign: campaignRn }
+      };
+    }
+
     case 'remove_conflicts': {
       const items: { kind: string; rn: string; campaignRn?: string; setRn?: string; text: string; match: string }[] = card.change?.items ?? [];
       if (!items.length) throw new Error('Geen conflicten gekozen');
@@ -313,6 +399,14 @@ export async function revert(cid: string, undo: Undo) {
     case 'budget_update': await c.campaignBudgets.update(undo.items); break;
     case 'conversion_update': await c.conversionActions.update(undo.items); break;
     case 'criterion_update': await c.adGroupCriteria.update(undo.items); break;
+    case 'rsa_replace':
+      if (undo.enable.length) await c.adGroupAds.update(undo.enable.map((rn) => ({ resource_name: rn, status: enums.AdGroupAdStatus.ENABLED })));
+      if (undo.remove.length) await c.adGroupAds.remove(undo.remove);
+      break;
+    case 'campaign_remove':
+      if (undo.campaigns.length) await c.campaigns.remove(undo.campaigns);
+      if (undo.budgets.length) await c.campaignBudgets.remove(undo.budgets).catch(() => null);
+      break;
     case 'recreate':
       if (undo.campaignNegatives.length) await c.campaignCriteria.create(undo.campaignNegatives.map((n) => ({ campaign: n.campaign, negative: true, keyword: { text: n.text, match_type: (enums.KeywordMatchType as any)[n.match] } })));
       if (undo.sharedCriteria.length) await c.sharedCriteria.create(undo.sharedCriteria.map((n) => ({ shared_set: n.set, keyword: { text: n.text, match_type: (enums.KeywordMatchType as any)[n.match] } })));
@@ -322,6 +416,7 @@ export async function revert(cid: string, undo: Undo) {
       if (undo.sharedCriteria?.length) await c.sharedCriteria.remove(undo.sharedCriteria);
       if (undo.customerNegatives?.length) await c.customerNegativeCriteria.remove(undo.customerNegatives);
       if (undo.adGroupCriteria?.length) await c.adGroupCriteria.remove(undo.adGroupCriteria);
+      if (undo.customerAssets?.length) await c.customerAssets.remove(undo.customerAssets);
       break;
   }
 }

@@ -3,14 +3,16 @@ import { ACTION_INFO, autoOn, OPT_IN } from '@/lib/methodiek';
 import { MAX_AUTO_PER_NIGHT } from '@/lib/automation';
 import { saveGoals, saveAutomation } from '../../../actions';
 import { Flash } from '../shared';
+import { ProfileEditor } from '../write-ui';
 
 export const dynamic = 'force-dynamic';
 
 export default async function Instellingen({ params, searchParams }: { params: { id: string }; searchParams: { m?: string; e?: string } }) {
   const sb = supabaseServer();
-  const [{ data: a }, { data: prefs }] = await Promise.all([
+  const [{ data: a }, { data: prefs }, { data: profile }] = await Promise.all([
     sb.from('accounts').select('*').eq('id', params.id).single(),
-    sb.from('account_automation').select('action_key,enabled').eq('account_id', params.id)
+    sb.from('account_automation').select('action_key,enabled').eq('account_id', params.id),
+    sb.from('account_profile').select('*').eq('account_id', params.id).maybeSingle()
   ]);
   if (!a) return null;
   const marge = a.marge != null ? Number(a.marge) : null;
@@ -25,6 +27,7 @@ export default async function Instellingen({ params, searchParams }: { params: {
   return (
     <>
       <Flash sp={searchParams} />
+      <ProfileEditor accountId={a.id} initial={profile} />
       <section className="row" style={{ alignItems: 'flex-start', gap: 20 }}>
         <form action={saveGoals} className="card" style={{ flex: '1 1 360px', display: 'flex', flexDirection: 'column', gap: 14 }}>
             <h2 style={{ fontSize: 18 }}>Doelstelling klant</h2>

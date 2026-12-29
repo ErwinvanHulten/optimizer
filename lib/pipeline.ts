@@ -16,6 +16,7 @@ import { getConversionDetails, getFunnel, type Funnel, type ConvDetail } from '.
 import { runConversionChecks, runFunnelChecks } from './detectors/conversions';
 import { getExtra, type ExtraData } from './gads-extra';
 import { runExtraChecks } from './detectors/extra';
+import { getAdGroups, weak } from './gads-ads';
 import { STARTER, starterEvidence, earlySignals, type StarterWord } from './negatives';
 
 const eurS = (n: number) => '€ ' + Math.round(n).toLocaleString('nl-NL');
@@ -98,6 +99,12 @@ export async function runAccount(accountId: string, trigger: 'nacht' | 'handmati
       await prog.set('zoekwoorden', `${nl(extra.activeKeywords?.length ?? 0)} zoekwoorden, ${nl(extra.products?.length ?? 0)} producten en ${nl((extra.negCampaign?.length ?? 0) + (extra.negShared?.length ?? 0))} uitsluitingen gecontroleerd`);
     } catch { await prog.set('zoekwoorden', 'Zoekwoorden en uitsluitingen konden niet worden opgehaald', 'fout'); }
 
+    // Zwakke advertenties: groepen zonder RSA of met sterkte Slecht of Gemiddeld
+    let weakGroups: { name: string; campaignName: string; strength: string; cost30: number }[] = [];
+    try {
+      weakGroups = (await getAdGroups(cid)).filter(weak).map((g) => ({ name: g.name, campaignName: g.campaignName, strength: g.ads[0]?.strength ?? 'GEEN', cost30: g.cost30 }));
+    } catch { /* geen zoekcampagnes of geen toegang: geen kaart */ }
+
     // Startlijst irrelevante woorden en vroeg signaal, getoetst aan de eigen data
     const decided = new Set(decisions.map((d: any) => String(d.ngram)));
     const evidence = starterEvidence(library, model, searchTerms, negKw.keywords, negKw.negatives);
@@ -157,6 +164,13 @@ export async function runAccount(accountId: string, trigger: 'nacht' | 'handmati
       ...runSettingsChecks({ account, campaigns, s: settings, brandTerms, negatives: negKw.negatives, keywords: negKw.keywords, learningDays }),
       ...(convDetails ? runConversionChecks(model, convDetails) : []),
       ...runFunnelChecks(model, funnel),
+      ...(weakGroups.length ? [{
+        fingerprint: 'ads:weak', detector: 'rsa_weak', module: 'Advertenties', prio: (weakGroups.reduce((t, g) => t + g.cost30, 0) > 300 ? 'hoog' : 'middel') as 'hoog' | 'middel',
+        title: `${weakGroups.length} advertentiegroep${weakGroups.length === 1 ? '' : 'en'} met een zwakke of geen advertentie`,
+        why_team: 'Advertenties met sterkte Slecht of Gemiddeld krijgen minder vertoningen en betalen meer per klik. Open de tab Teksten: Claude schrijft een nieuwe advertentie vanuit de website, jij controleert en plaatst.',
+        change_text: weakGroups.slice(0, 15).map((g) => `${g.campaignName} › ${g.name} · ${g.strength === 'GEEN' ? 'geen advertentie' : g.strength.toLowerCase()} · € ${Math.round(g.cost30)} in 30 dagen`).join('\n'),
+        change: { type: 'info' }, sop_ref: 'SOP Write Compelling RSAs', impact_value: 0, impact_label: 'Betere advertentiesterkte', confidence: 'middel' as const
+      }] : []),
       ...(extra ? runExtraChecks(extra, {
         model, brandTerms,
         campaigns: rows.map((c) => ({ campaign_id: c.campaign_id, name: c.name, channel: String(c.channel), status: String(c.status), conv30: c.conv30, cost30: c.cost30, value30: c.value30 })),

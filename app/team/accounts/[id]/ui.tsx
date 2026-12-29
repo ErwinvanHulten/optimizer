@@ -20,6 +20,7 @@ export function Tabs({ id, counts }: { id: string; counts: Record<string, number
     { href: `${base}/todos`, label: "To-do's", key: 'todos' },
     { href: `${base}/zoektermen`, label: 'Zoektermen', key: 'zoektermen' },
     { href: `${base}/biedstrategie`, label: 'Biedstrategie', key: 'biedstrategie' },
+    { href: `${base}/teksten`, label: 'Teksten', key: 'teksten' },
     { href: `${base}/automatiseringen`, label: 'Automatiseringen', key: 'automatiseringen' },
     { href: `${base}/logboek`, label: 'Logboek', key: 'logboek' },
     { href: `${base}/instellingen`, label: 'Instellingen', key: 'instellingen' }

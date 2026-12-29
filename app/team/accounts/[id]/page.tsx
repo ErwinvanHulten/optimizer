@@ -76,6 +76,13 @@ export default async function Overzicht({ params, searchParams }: { params: { id
         </Link>
       )}
 
+      {a.last_synced_at && allCamps.filter((x) => String(x.status) === 'ENABLED').length === 0 && (
+        <Link href={`${base}/opzetten`} className="cta-banner">
+          <div><strong>Dit account heeft nog geen actieve campagnes</strong><div className="small">Laat Claude vanuit de website een zoekcampagne voorstellen. Jij keurt alles goed, daarna staat hij gepauzeerd klaar.</div></div>
+          <span className="btn">Campagne opzetten →</span>
+        </Link>
+      )}
+
       <nav className="seg" aria-label="Periode">
         {Object.entries(PERIODS).map(([k, v]) => <Link key={k} href={`${base}?p=${k}`} className={k === pkey ? 'on' : ''} aria-current={k === pkey ? 'true' : undefined}>{v.label}</Link>)}
       </nav>
