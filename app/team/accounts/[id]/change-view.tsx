@@ -41,8 +41,8 @@ function parse(text: string): Block[] {
     if (!line) continue;
     const sub = line.match(/^(Oplossing|Bijvoorbeeld):\s*(.*)$/);
     if (sub) { const last = blocks[blocks.length - 1]; if (last?.kind === 'rows') { last.rows[last.rows.length - 1].subs.push({ label: sub[1], text: sub[2] }); continue; } }
-    const chk = line.match(/^(Controleren|Check|Gevonden op de site|Niet gevonden op de site):\s*(.+)$/i);
-    if (chk) { blocks.push({ kind: 'check', label: chk[1], items: chk[2].split(/,\s*(?![^()]*\))/), tone: /^gevonden/i.test(chk[1]) ? 'ok' : /^niet gevonden/i.test(chk[1]) ? 'miss' : undefined }); continue; }
+    const chk = line.match(/^(Controleren|Check|Gevonden op de site|Niet gevonden op de site|Klopt|Probleem):\s*(.+)$/i);
+    if (chk) { blocks.push({ kind: 'check', label: chk[1], items: chk[2].split(/,\s+(?![^()]*\))/), tone: /^(gevonden|klopt)/i.test(chk[1]) ? 'ok' : /^(niet gevonden|probleem)/i.test(chk[1]) ? 'miss' : undefined }); continue; }
     if (/^[^·>]{2,40}:$/.test(line)) { blocks.push({ kind: 'heading', text: line.slice(0, -1) }); continue; }
     if (line.includes(' > ') && !line.startsWith('·') && !line.includes(' · ')) {
       const [path, ...rest] = line.split(/:\s(.+)/);

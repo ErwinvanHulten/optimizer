@@ -370,28 +370,36 @@ function trackingDrop({ daily, dates }: DetectorInput): CardDraft[] {
 }
 
 // 6. Campagne krijgt geen vertoningen meer --------------------------------------
+export const NOIMPR_RULES = { minAvgImpr: 10, maxZeroDays: 2, minWeekCost: 10 };
+
 function noImpressions({ campaigns, daily, dates }: DetectorInput): CardDraft[] {
-  if (dates.length < 9) return [];
+  if (dates.length < 15) return [];
   const yesterday = dates[dates.length - 1];
-  const prev = new Set(dates.slice(-9, -2));
+  const prev14 = dates.slice(-15, -1);
+  const prev7 = new Set(dates.slice(-8, -1));
   const out: CardDraft[] = [];
   for (const c of campaigns.filter(enabled)) {
     const rows = daily.filter((d) => d.campaign_id === c.campaign_id);
-    const prevCost = rows.filter((d) => prev.has(d.date)).reduce((s, d) => s + d.cost, 0);
     const y = rows.find((d) => d.date === yesterday);
-    if (prevCost > 0 && (!y || y.impr === 0)) {
-      out.push({
-        fingerprint: `noimpr:${c.campaign_id}`, detector: 'no_impressions', module: 'Bereik', prio: 'kritiek',
-        campaign_id: c.campaign_id, campaign_name: c.name,
-        title: `${c.name} kreeg gisteren geen vertoningen`,
-        why_team: `De campagne staat aan en gaf de week ervoor ${eur(prevCost)} uit. Check afkeuringen, budget, betaalgegevens en feed.`,
-        title_client: 'We controleren een campagne die stil valt',
-        why_client: 'Een van je campagnes werd gisteren niet getoond. We zoeken uit waarom en lossen het op.',
-        change_text: 'Controleren: advertentie status, budget, facturering, Merchant Center',
-        change: { type: 'check', what: 'delivery' }, sop_ref: 'Account Auditor',
-        impact_value: 0, impact_label: 'Direct oppakken', confidence: 'hoog'
-      });
-    }
+    if (y && y.impr > 0) continue;
+    const byDate = new Map(rows.map((d) => [d.date, d]));
+    const impr14 = prev14.map((d) => byDate.get(d)?.impr ?? 0);
+    const avgImpr = impr14.reduce((t, n) => t + n, 0) / prev14.length;
+    const zeroDays = impr14.filter((n) => n === 0).length;
+    const weekCost = rows.filter((d) => prev7.has(d.date)).reduce((t, d) => t + d.cost, 0);
+    // Kleine campagnes, zoals merkcampagnes van kleinere bedrijven, hebben vaker een dag zonder vertoningen: dat is normaal
+    if (avgImpr < NOIMPR_RULES.minAvgImpr || zeroDays > NOIMPR_RULES.maxZeroDays || weekCost < NOIMPR_RULES.minWeekCost) continue;
+    out.push({
+      fingerprint: `noimpr:${c.campaign_id}`, detector: 'no_impressions', module: 'Bereik', prio: weekCost >= 50 || avgImpr >= 100 ? 'kritiek' : 'hoog',
+      campaign_id: c.campaign_id, campaign_name: c.name,
+      title: `${c.name} kreeg gisteren geen vertoningen`,
+      why_team: `Normaal ${Math.round(avgImpr)} vertoningen per dag en ${eur(weekCost)} per week, gisteren niets.`,
+      title_client: 'We controleren een campagne die stil valt',
+      why_client: 'Een van je campagnes werd gisteren niet getoond. We zoeken uit waarom en lossen het op.',
+      change_text: '',
+      change: { type: 'check', what: 'delivery', channel: String(c.channel), avgImpr: Math.round(avgImpr), weekCost: Math.round(weekCost) }, sop_ref: 'Account Auditor',
+      impact_value: 0, impact_label: 'Direct oppakken', confidence: 'hoog'
+    });
   }
   return out;
 }

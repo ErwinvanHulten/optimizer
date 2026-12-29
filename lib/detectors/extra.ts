@@ -121,13 +121,15 @@ export function runExtraChecks(x: ExtraData, ctx: Ctx): CardDraft[] {
     }
     if (found.length) {
       const uniqNeg = [...new Map(found.map((f) => [f.rn, f])).values()];
+      const kws = [...new Map(found.map((f) => [`${f.keyword}|${f.campaign}`, f])).values()];
+      const inList = uniqNeg.some((f) => f.kind === 'shared');
       out.push({
         fingerprint: 'negatives:conflict', detector: 'negative_conflict', module: 'Zoekwoorden', prio: 'hoog',
-        title: `${uniqNeg.length} uitsluiting${uniqNeg.length === 1 ? " blokkeert" : "en blokkeren"} eigen zoekwoorden`,
-        why_team: 'Deze uitsluitingen houden actieve zoekwoorden tegen, die daardoor nooit vertonen. Meestal is de uitsluiting te breed. Weghalen uit een gedeelde lijst geldt voor alle gekoppelde campagnes: controleer dat eerst.',
-        change_text: found.slice(0, 20).map((f) => `"${f.neg}" [${String(f.match).toLowerCase()}] in ${f.source} blokkeert "${f.keyword}" (${f.campaign})`).join('\n'),
+        title: kws.length === 1 ? `Zoekwoord "${kws[0].keyword}" wordt nooit getoond` : `${kws.length} zoekwoorden worden nooit getoond`,
+        why_team: `Je adverteert op ${kws.length === 1 ? 'dit zoekwoord' : 'deze zoekwoorden'}, maar ${kws.length === 1 ? 'hetzelfde woord staat' : 'dezelfde woorden staan'} ook als uitsluiting in het account. Een uitsluiting wint altijd, dus de advertentie verschijnt nooit. Doorvoeren haalt de uitsluiting weg${inList ? '. Let op: een uitsluiting in een lijst geldt voor alle campagnes aan die lijst, dus haal hem alleen weg als hij nergens anders nodig is' : ''}. Was de uitsluiting bewust, pauzeer dan het zoekwoord en wijs deze kaart af.`,
+        change_text: kws.slice(0, 20).map((f) => `${f.keyword} · zoekwoord in ${f.campaign} · ${f.neg === f.keyword ? 'zelfde woord' : `door "${f.neg}"`} uitgesloten in ${f.kind === 'shared' ? f.source : 'de campagne zelf'}`).join('\n'),
         change: { type: 'remove_conflicts', items: uniqNeg.map((f) => ({ kind: f.kind, rn: f.rn, campaignRn: f.campaignRn, setRn: f.setRn, text: f.neg, match: f.match, source: f.source })) },
-        sop_ref: 'Negative Keyword Reference', impact_value: 0, impact_label: 'Zoekwoorden weer actief', confidence: 'hoog'
+        sop_ref: 'Negative Keyword Reference', impact_value: 0, impact_label: kws.length === 1 ? 'Zoekwoord weer zichtbaar' : 'Zoekwoorden weer zichtbaar', confidence: 'hoog'
       });
     }
   }

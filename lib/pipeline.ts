@@ -10,6 +10,7 @@ import { methodiekFor } from './methodiek';
 import { breakEvenRoas } from './profit';
 import { updateProductLabels } from './products';
 import { reviewSearchTerms } from './term-review';
+import { diagnoseDelivery } from './diagnose';
 import { runAutomations } from './automation';
 import { warningsFor } from './warnings';
 import { logEvent } from './events';
@@ -218,6 +219,26 @@ export async function runAccount(accountId: string, trigger: 'nacht' | 'handmati
         d.why_team = `Deze producten krijgen automatisch het label zonder_verkoop of verlies in custom label ${acc.feed_label ?? 4} via de productfeed van de Optimizer. Staat dat label uitgesloten in je Shopping en PMax campagnes, dan hoef je niets te doen: ze vallen er vanzelf uit en krijgen na 30 dagen een nieuwe kans. Zo niet, zie de pagina Producten.`;
         d.prio = 'middel';
       }
+    }
+
+    // Geen vertoningen: zelf de oorzaak zoeken in plaats van een lijstje om na te lopen
+    for (const d of drafts.filter((x) => x.detector === 'no_impressions').slice(0, 3)) {
+      const ch = (d.change as any)?.channel ?? '';
+      try {
+        const dg = await diagnoseDelivery(cid, String(d.campaign_id), ch);
+        const lines = [
+          ...(dg.problems.length ? [`Probleem: ${dg.problems.join(', ')}`] : []),
+          ...(dg.ok.length ? [`Klopt: ${dg.ok.join(', ')}`] : []),
+          ...(dg.skipped.includes('Merchant Center') ? ['Controleren: Merchant Center productstatus'] : [])
+        ];
+        d.change_text = lines.join('\n');
+        if (dg.problems.length) {
+          d.why_team = `${d.why_team} De Optimizer vond de oorzaak: ${dg.problems[0].charAt(0).toLowerCase() + dg.problems[0].slice(1)}${dg.problems.length > 1 ? `, en nog ${dg.problems.length - 1} ander punt` : ''}.`;
+        } else {
+          d.why_team = `${d.why_team} De Optimizer vond geen technische oorzaak: campagne, advertenties, budget en facturering zijn in orde. Waarschijnlijk werd er gisteren weinig gezocht. Komt er vandaag weer niets, kijk dan naar biedingen en concurrentie.`;
+          d.prio = 'middel'; d.confidence = 'middel'; d.impact_label = 'Waarschijnlijk weinig zoekvolume';
+        }
+      } catch (e) { d.change_text = 'Controleren: advertentie status, budget, facturering'; console.error('diagnose', e); }
     }
 
     // Labels aanvullen met wat er gevonden is
