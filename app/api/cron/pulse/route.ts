@@ -7,6 +7,11 @@ export const maxDuration = 300;
 
 export async function GET(req: Request) {
   if (req.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  // Een deployment zonder Google sleutels (bijvoorbeeld een tweede Vercel project aan dezelfde repo) slaat de run over
+  // in plaats van foutmeldingen in de database te schrijven.
+  if (!process.env.GOOGLE_ADS_CLIENT_ID?.trim() || !process.env.GOOGLE_ADS_CLIENT_SECRET?.trim()) {
+    return NextResponse.json({ skipped: true, reason: 'Google sleutels ontbreken in dit project', project: process.env.VERCEL_PROJECT_PRODUCTION_URL ?? process.env.VERCEL_URL ?? 'onbekend' });
+  }
   const { data: accs } = await supabaseAdmin().from('accounts').select('id,customer_id').eq('status', 'active');
   const list = accs ?? [];
   const started = Date.now();

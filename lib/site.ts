@@ -16,20 +16,40 @@ function clean(html: string) {
   return { title, text: lines.join('\n') };
 }
 
-async function get(url: string) {
+const HEADERS = {
+  'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+  accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  'accept-language': 'nl-NL,nl;q=0.9,en;q=0.7',
+  'cache-control': 'no-cache'
+};
+
+type Got = { html: string; finalUrl: string } | { error: string };
+
+async function get(url: string, timeoutMs = 20000): Promise<Got> {
   const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), 9000);
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { signal: ctrl.signal, headers: { 'user-agent': 'Mozilla/5.0 (compatible; BrandnessOptimizer/1.0)', accept: 'text/html' }, redirect: 'follow' });
-    if (!res.ok || !(res.headers.get('content-type') ?? '').includes('text/html')) return null;
-    return { html: await res.text(), finalUrl: res.url };
-  } catch { return null; } finally { clearTimeout(t); }
+    const res = await fetch(url, { signal: ctrl.signal, headers: HEADERS, redirect: 'follow', cache: 'no-store' });
+    const type = res.headers.get('content-type') ?? '';
+    if (!res.ok) return { error: `HTTP ${res.status}${res.status === 403 || res.status === 429 ? ' (de server blokkeert verzoeken van buitenaf, mogelijk een beveiligingsplugin of firewall)' : ''}` };
+    const html = await res.text();
+    if (type && !type.includes('html') && !html.trimStart().startsWith('<')) return { error: `Geen webpagina maar ${type}` };
+    if (/cf-browser-verification|challenge-platform|Just a moment\.\.\./i.test(html)) return { error: 'De site toont een botcontrole (bijvoorbeeld Cloudflare)' };
+    return { html, finalUrl: res.url || url };
+  } catch (e) {
+    const err = e as Error & { cause?: { code?: string } };
+    return { error: err.name === 'AbortError' ? `Geen antwoord binnen ${timeoutMs / 1000} seconden` : `${err.cause?.code ?? err.message}` };
+  } finally { clearTimeout(t); }
 }
 
 export async function crawl(website: string, maxPages = 9): Promise<Page[]> {
-  const start = website.startsWith('http') ? website : `https://${website}`;
-  const home = await get(start);
-  if (!home) throw new Error(`De website ${start} kon niet worden geladen`);
+  const start = (website.trim().startsWith('http') ? website.trim() : `https://${website.trim()}`).replace(/\/$/, '');
+  // Eerst zoals ingevuld, dan met of zonder www
+  const host = new URL(start).host;
+  const alt = start.replace(host, host.startsWith('www.') ? host.slice(4) : `www.${host}`);
+  let home = await get(start);
+  if ('error' in home) { const second = await get(alt); if (!('error' in second)) home = second; }
+  if ('error' in home) throw new Error(`De website ${start} kon niet worden geladen: ${home.error}`);
   const origin = new URL(home.finalUrl).origin;
   const links = [...home.html.matchAll(/href=["']([^"'#]+)["']/gi)].map((m) => { try { return new URL(m[1], origin).toString().split('#')[0]; } catch { return null; } })
     .filter((u): u is string => !!u && u.startsWith(origin) && !SKIP.test(u) && u.replace(/\/$/, '') !== origin);
@@ -37,7 +57,7 @@ export async function crawl(website: string, maxPages = 9): Promise<Page[]> {
   const depth = (u: string) => new URL(u).pathname.split('/').filter(Boolean).length;
   const ranked = uniq.sort((a, b) => (PREFER.test(b) ? 1 : 0) - (PREFER.test(a) ? 1 : 0) || depth(a) - depth(b)).slice(0, maxPages - 1);
   const pages: Page[] = [{ url: home.finalUrl, ...clean(home.html) }];
-  const rest = await Promise.all(ranked.map(async (u) => { const r = await get(u); return r ? { url: r.finalUrl, ...clean(r.html) } : null; }));
+  const rest = await Promise.all(ranked.map(async (u) => { const r = await get(u, 12000); return 'error' in r ? null : { url: r.finalUrl, ...clean(r.html) }; }));
   for (const p of rest) if (p && p.text.length > 80) pages.push(p);
   return pages.map((p) => ({ ...p, text: p.text.slice(0, 7000) }));
 }
