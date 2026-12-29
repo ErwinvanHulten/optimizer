@@ -13,6 +13,8 @@ export type Funnel = FunnelStage & {
   measured: { cart: boolean; checkout: boolean; purchase: boolean };
   perCampaign: (FunnelStage & { id: string; name: string })[];
   devices?: { device: string; clicks: number; cart: number; checkout: number; purchase: number }[];
+  // De 90 dagen daarvoor (dag 31 t/m 120), om de checkout tegen het eigen gemiddelde te leggen
+  history?: { checkout: number; purchase: number };
 };
 
 export const MICRO = ['ADD_TO_CART', 'BEGIN_CHECKOUT', 'PAGE_VIEW', 'ENGAGEMENT', 'DOWNLOAD', 'SIGNUP', 'OUTBOUND_CLICK', 'GET_DIRECTIONS', 'STORE_VISIT', 'DEFAULT'];
@@ -116,5 +118,26 @@ export async function getFunnel(cid: string, campaigns: { campaign_id: string; n
       device, clicks: g.clicks, cart: Math.round(Math.max(0, ...g.acts.values())), checkout: Math.round(Math.max(0, ...g.co.values())), purchase: Math.round(g.purchase)
     })).filter((x) => x.clicks > 0 || x.cart > 0);
   } catch { devices = undefined; }
-  return { ...tot, measured: seen, perCampaign, devices };
+  // Eigen gemiddelde: checkout en aankoop over de 90 dagen voor de laatste 30
+  let history: Funnel['history'];
+  try {
+    const d = (n: number) => { const x = new Date(Date.now() - n * 86400000); return x.toISOString().slice(0, 10); };
+    const hr = await c.query(`
+      SELECT campaign.id, segments.conversion_action, segments.conversion_action_category, metrics.all_conversions, metrics.conversions
+      FROM campaign
+      WHERE segments.date BETWEEN '${d(120)}' AND '${d(31)}'
+        AND segments.conversion_action_category IN ('BEGIN_CHECKOUT', 'PURCHASE')`);
+    const co = new Map<string, Map<string, number>>();
+    let purchase = 0;
+    for (const r of hr) {
+      const cat = nm(enums.ConversionActionCategory as never, r.segments?.conversion_action_category);
+      if (cat === 'PURCHASE') { purchase += Number(r.metrics?.conversions ?? 0); continue; }
+      const id = String(r.campaign?.id), a = String(r.segments?.conversion_action);
+      if (!co.has(id)) co.set(id, new Map());
+      co.get(id)!.set(a, (co.get(id)!.get(a) ?? 0) + Number(r.metrics?.all_conversions ?? 0));
+    }
+    const checkout = [...co.values()].reduce((t, m) => t + Math.max(0, ...m.values()), 0);
+    history = { checkout: Math.round(checkout), purchase: Math.round(purchase) };
+  } catch { history = undefined; }
+  return { ...tot, measured: seen, perCampaign, devices, history };
 }

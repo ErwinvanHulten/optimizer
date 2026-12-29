@@ -80,7 +80,7 @@ export async function saveProfileInline(accountId: string, p: { website: string;
       countries: p.countries.length ? p.countries : ['NL'], language: p.language || 'nl', updated_by: me.id, updated_at: new Date().toISOString()
     });
     refresh(accountId);
-    return { ok: true, message: gaps.length ? `Opgeslagen. Nog ${gaps.length} ${gaps.length === 1 ? 'punt' : 'punten'} om aan te vullen.` : 'Bedrijfsprofiel opgeslagen, alle invalshoeken zijn gevuld', data: { angles, gaps } };
+    return { ok: true, message: gaps.length ? `Opgeslagen. Nog ${gaps.length} ${gaps.length === 1 ? 'punt' : 'punten'} om aan te vullen.` : 'Bedrijfsprofiel opgeslagen, alle klantvragen zijn beantwoord', data: { angles, gaps } };
   } catch (e) { return fail(e); }
 }
 

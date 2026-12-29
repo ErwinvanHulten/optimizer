@@ -36,7 +36,7 @@ export type DetectorInput = {
 export const RULES = {
   budgetLostIsMin: 0.10,          // ontvanger verliest minstens 10% vertoningen door budget
   receiverMinConv: 15,            // ontvanger heeft genoeg data
-  donorMinCost: 300,              // donor heeft in 30 dagen minstens zoveel uitgegeven
+  donorMinCost: 500,              // donor heeft in 30 dagen minstens zoveel uitgegeven
   donorShare: 0.25,               // max 25% van donorbudget weghalen (gebruikelijk 20 tot 30%)
   receiverStepCap: 0.30,          // ontvanger max x1,3 per stap
   marginalRoasFactor: 0.6,        // extra budget renteert lager dan het gemiddelde

@@ -4,7 +4,8 @@ import {
   suggestProfileInline, saveProfileInline, generateRsaInline, revalidateRsaInline, placeRsaInline,
   generateExtensionsInline, placeExtensionsInline, planCampaignInline, writePlanRsaInline, placeCampaignInline, savePastedSiteInline, type WriteResult
 } from './write-actions';
-import { ANGLES, HL_CATS, emptyAngles, type Angles, type AngleKey, type AngleItem, type Highlight, type HighlightCat } from '@/lib/angles';
+import { shownLen } from '@/lib/adtext';
+import { ANGLES, HL_CATS, normCat, emptyAngles, type Angles, type AngleKey, type AngleItem, type Highlight, type HighlightCat } from '@/lib/angles';
 
 type Item = { text: string; bron?: string; issues?: string[] };
 const COUNTRIES: [string, string][] = [['NL', 'Nederland'], ['BE', 'België'], ['DE', 'Duitsland'], ['FR', 'Frankrijk'], ['GB', 'Verenigd Koninkrijk'], ['AT', 'Oostenrijk'], ['LU', 'Luxemburg']];
@@ -17,7 +18,7 @@ function Note({ r }: { r: WriteResult<any> | null }) {
 function Busy({ text }: { text: string }) { return <><span className="spinner" aria-hidden="true" /> {text}</>; }
 
 function ItemRow({ item, max, onChange, onRemove, label }: { item: Item; max: number; onChange: (t: string) => void; onRemove?: () => void; label: string }) {
-  const len = (item.text ?? '').length;
+  const len = shownLen(item.text ?? '');
   const bad = (item.issues ?? []).length > 0;
   return (
     <div className={`w-item ${bad ? 'bad' : ''}`}>
@@ -32,7 +33,7 @@ function ItemRow({ item, max, onChange, onRemove, label }: { item: Item; max: nu
   );
 }
 
-/* Bedrijfsprofiel in zes invalshoeken */
+/* Bedrijfsprofiel langs de zes klantvragen */
 function initAngles(initial: any): Angles {
   const a = emptyAngles();
   const src = initial?.angles && Object.keys(initial.angles).length ? initial.angles : null;
@@ -108,7 +109,7 @@ export function ProfileEditor({ accountId, initial }: { accountId: string; initi
 
       <div>
         <div className="row between" style={{ marginBottom: 8 }}>
-          <h3 style={{ fontSize: 16 }}>Aanbod in zes invalshoeken</h3>
+          <h3 style={{ fontSize: 16 }}>De zes klantvragen</h3>
           <span className="small">{filled} van 6 gevuld · elke zin is bruikbaar als kop, maximaal 30 tekens</span>
         </div>
         {gaps.length > 0 && (
@@ -129,13 +130,13 @@ export function ProfileEditor({ accountId, initial }: { accountId: string; initi
           {p.highlights.map((h, i) => (
             <div key={i} className="hl-row">
               <ItemRow item={h} max={25} label={`Highlight ${i + 1}`} onChange={(t) => set('highlights', p.highlights.map((x, j) => j === i ? { ...x, text: t, issues: [] } : x))} onRemove={() => set('highlights', p.highlights.filter((_, j) => j !== i))} />
-              <select aria-label={`Soort highlight ${i + 1}`} value={h.cat ?? 'kenmerk'} onChange={(e) => set('highlights', p.highlights.map((x, j) => j === i ? { ...x, cat: e.target.value as HighlightCat } : x))}>
+              <select aria-label={`Soort highlight ${i + 1}`} value={normCat(h.cat)} onChange={(e) => set('highlights', p.highlights.map((x, j) => j === i ? { ...x, cat: e.target.value as HighlightCat } : x))}>
                 {HL_CATS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
               </select>
             </div>
           ))}
         </div>
-        {p.highlights.length < 10 && <button className="linkbtn" onClick={() => set('highlights', [...p.highlights, { text: '', bron: 'team', cat: 'kenmerk' }])}>+ Highlight toevoegen</button>}
+        {p.highlights.length < 10 && <button className="linkbtn" onClick={() => set('highlights', [...p.highlights, { text: '', bron: 'team', cat: 'aanbod' }])}>+ Highlight toevoegen</button>}
       </div>
 
       <div className="row" style={{ gap: 20, alignItems: 'flex-start' }}>

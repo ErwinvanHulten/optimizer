@@ -64,10 +64,10 @@ export async function applyChange(card: CardLike, key: ActionKey, source: 'auto'
     const block = await safetyBlock(acc.id, key, card);
     if (block) throw new Error(`Niet doorgevoerd: ${block}`);
   }
-  // Pacing: maandbudget meegeven en campagnes overslaan die leren of de laatste 7 dagen al zijn aangepast
+  // Pacing: maandbudget meegeven en campagnes overslaan die leren of de laatste 14 dagen al zijn aangepast
   if (key === 'pacing') {
     const { data: a2 } = await sb.from('accounts').select('budget_maand,model,marge,value_incl_vat').eq('id', acc.id).single();
-    const since = new Date(Date.now() - 7 * 86400000).toISOString();
+    const since = new Date(Date.now() - 14 * 86400000).toISOString();
     const { data: recent } = await sb.from('changelog').select('details,baseline').eq('account_id', acc.id).gte('applied_at', since).is('reverted_at', null).in('action_type', ['budget_shift', 'troas', 'tcpa', 'pacing', 'geo']);
     const { data: learn } = await sb.from('campaign_stats').select('campaign_id,bidding_status').eq('account_id', acc.id);
     const skip = new Set<string>();

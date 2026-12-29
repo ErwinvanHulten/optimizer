@@ -6,7 +6,7 @@ import Link from 'next/link';
 type Dev = { device: string; clicks: number; cart: number; checkout?: number; purchase: number };
 type F = { clicks: number; cart: number; checkout: number; purchase: number; measured?: { cart?: boolean; checkout?: boolean }; devices?: Dev[] };
 
-export const FUNNEL_LIMITS = { cart: 0.75, checkout: 0.5, minCart: 30 };
+export const FUNNEL_LIMITS = { cart: 0.75, checkout: 0.6, minCart: 30 };
 const p0 = (n: number) => `${Math.round(n * 100)}%`;
 const n0 = (n: number) => Math.round(n).toLocaleString('nl-NL');
 const DEV: Record<string, string> = { MOBILE: 'Mobiel', DESKTOP: 'Desktop', TABLET: 'Tablet' };

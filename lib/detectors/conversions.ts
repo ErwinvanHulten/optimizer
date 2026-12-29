@@ -7,7 +7,7 @@ const pct = (n: number) => Math.round(n * 100) + '%';
 const line = (c: ConvDetail) => `"${c.name}" · ${c.category.toLowerCase().replace(/_/g, ' ')} · ${c.primary ? 'primair' : 'secundair'} · ${Math.round(c.conv30)} in 30 dagen`;
 const isGa4 = (c: ConvDetail) => c.type.startsWith('GOOGLE_ANALYTICS_4');
 
-export const FUNNEL_RULES = { cartAbandon: 0.75, cartHigh: 0.85, checkoutAbandon: 0.5, minCart: 30, minCheckout: 20, deviceGap: 0.1 };
+export const FUNNEL_RULES = { cartAbandon: 0.75, cartHigh: 0.85, checkoutAbandon: 0.6, checkoutWorse: 0.1, minCheckout: 20, minCart: 30, deviceGap: 0.1 };
 
 export function runConversionChecks(model: 'ecommerce' | 'leadgen', convs: ConvDetail[]): CardDraft[] {
   const out: CardDraft[] = [];
@@ -167,12 +167,18 @@ export function runFunnelChecks(model: 'ecommerce' | 'leadgen', f: Funnel | null
   const coAb = f.checkout ? 1 - f.purchase / f.checkout : 0;
   const leaky = f.perCampaign.filter((c) => c.cart >= 10 && c.cart > 0 && 1 - c.purchase / c.cart >= 0.85).slice(0, 5);
   const campLines = leaky.map((c) => `${c.name}: ${c.cart} winkelwagens, ${c.purchase} aankopen (${pct(1 - c.purchase / c.cart)} verlaten), ${eur(c.cost)} kosten`);
-  if (f.checkout >= FUNNEL_RULES.minCheckout && coAb > FUNNEL_RULES.checkoutAbandon) out.push({
-    ...base, fingerprint: 'funnel:checkout', prio: coAb > 0.7 ? 'hoog' : 'middel',
-    title: `${pct(coAb)} van de gestarte checkouts wordt geen aankoop`,
-    why_team: `Van ${f.checkout} gestarte checkouts werden er ${f.purchase} afgerond (30 dagen, advertentieverkeer). Boven 50% wijst op frictie in de checkout: verplicht account, onverwachte verzendkosten, ontbrekende betaalmethodes of een fout bij betalen. Dit verkeer is al betaald, dus elke verbetering hier is direct winst.`,
-    change_text: [`Klikken ${f.clicks} → winkelwagen ${f.cart} → checkout ${f.checkout} → aankoop ${f.purchase}`, ...campLines].join('\n'),
-    change: { type: 'info' }, impact_value: 0, impact_label: 'Lek in de checkout', confidence: 'hoog'
+  // Checkout: melden boven 60%, of als het 10 procentpunt slechter is dan het eigen gemiddelde van de 90 dagen ervoor
+  const h = f.history;
+  const histAb = h && h.checkout >= FUNNEL_RULES.minCheckout ? Math.max(0, 1 - h.purchase / h.checkout) : null;
+  const worse = histAb != null && coAb - histAb >= FUNNEL_RULES.checkoutWorse;
+  if (f.checkout >= FUNNEL_RULES.minCheckout && (coAb > FUNNEL_RULES.checkoutAbandon || worse)) out.push({
+    ...base, fingerprint: 'funnel:checkout', prio: worse || coAb > 0.75 ? 'hoog' : 'middel',
+    title: worse ? `De checkout loopt slechter: ${pct(coAb)} haakt af, normaal ${pct(histAb!)}` : `${pct(coAb)} van de gestarte checkouts wordt geen aankoop`,
+    why_team: worse
+      ? `Van ${f.checkout} gestarte checkouts werden er ${f.purchase} afgerond (30 dagen, advertentieverkeer). In de 90 dagen daarvoor haakte ${pct(histAb!)} af. Een plotselinge verslechtering wijst meestal op iets dat kapot is: een betaalmethode die niet werkt, gewijzigde verzendkosten, een update van de checkout of een aankoop die niet meer gemeten wordt. Loop de checkout zelf door, op mobiel en desktop, en vergelijk de gemeten aankopen met de orders in de webshop.`
+      : `Van ${f.checkout} gestarte checkouts werden er ${f.purchase} afgerond (30 dagen, advertentieverkeer). Boven 60% wijst op frictie: een verplicht account, onverwachte verzendkosten, ontbrekende betaalmethodes of een fout bij betalen. Let op: sommige webshops tellen een checkout al zodra de pagina opent, dan ligt dit percentage van nature hoger. Dit verkeer is al betaald, dus elke verbetering hier is direct winst.`,
+    change_text: [`Klikken ${f.clicks} → winkelwagen ${f.cart} → checkout ${f.checkout} → aankoop ${f.purchase}`, ...(histAb != null ? [`Eigen gemiddelde (90 dagen ervoor): ${pct(histAb)} afgehaakt`] : []), ...campLines].join('\n'),
+    change: { type: 'info' }, impact_value: 0, impact_label: worse ? 'Checkout slechter dan normaal' : 'Lek in de checkout', confidence: 'hoog'
   });
   if (f.cart >= FUNNEL_RULES.minCart && cartAb > FUNNEL_RULES.cartAbandon) {
     const cartToCo = f.cart ? 1 - f.checkout / f.cart : 0;

@@ -1,3 +1,4 @@
+import { shownLen } from './adtext';
 // Schrijflaag: voert een kaart door in Google Ads. Altijd eerst een proefrun (validate_only),
 // daarna pas echt. Elke actie geeft een "undo" terug waarmee de wijziging teruggedraaid kan worden.
 import { enums } from 'google-ads-api';
@@ -305,7 +306,7 @@ export async function execute(key: ActionKey, cid: string, card: Card, dry: bool
           if (kws.length) await c.adGroupCriteria.create(kws, { partial_failure: true });
           if (g.rsa?.headlines?.length >= 3) {
             await c.adGroupAds.create([{ ad_group: agRn, status: enums.AdGroupAdStatus.ENABLED, ad: { final_urls: [g.finalUrl], responsive_search_ad: {
-              headlines: g.rsa.headlines.map((x: any) => ({ text: String(x.text ?? x).slice(0, 30) })), descriptions: g.rsa.descriptions.map((x: any) => ({ text: String(x.text ?? x).slice(0, 90) })),
+              headlines: g.rsa.headlines.map((x: any) => ({ text: String(x.text ?? x).trim() })).filter((x: any) => x.text && shownLen(x.text) <= 30), descriptions: g.rsa.descriptions.map((x: any) => ({ text: String(x.text ?? x).trim() })).filter((x: any) => x.text && shownLen(x.text) <= 90),
               path1: g.rsa.path1 || undefined, path2: g.rsa.path2 || undefined } } }]);
           }
         }

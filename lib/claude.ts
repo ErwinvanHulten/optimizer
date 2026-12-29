@@ -1,4 +1,5 @@
-import { judgeAngles, gapsFor, anglesText, emptyAngles, type Angles, type AngleKey, type Highlight } from './angles';
+import { shownText, hasKi, kiProblem } from './adtext';
+import { judgeAngles, gapsFor, anglesText, emptyAngles, normCat, type Angles, type AngleKey, type Highlight } from './angles';
 // Schrijflaag met Claude. Claude schrijft, de code controleert: lengtes, vorm, en of elke claim echt op de website staat.
 // Regels: alleen claims die op de site staan, wij vorm, vanuit de klant geschreven, geen bronvermelding, geen streepjes.
 import { quoteFound, type Page } from './site';
@@ -68,61 +69,61 @@ const BAD_CHARS = /[\u2013\u2014]|(\s-\s)/;
 function check(item: Item, max: number, pages: Page[], opts: { headline?: boolean } = {}): Item {
   const issues: string[] = [];
   const t = (item.text ?? '').trim();
+  const shown = shownText(t);
   if (!t) issues.push('Leeg');
-  if (t.length > max) issues.push(`${t.length} tekens, maximaal ${max}`);
-  if (BAD_CHARS.test(t) || t.includes('-')) issues.push('Bevat een streepje');
-  if (opts.headline && t.includes('!')) issues.push('Uitroepteken in kop mag niet');
-  if (/\bik\b|\bmijn\b/i.test(t)) issues.push('Ik vorm');
-  if (/[A-Z]{4,}/.test(t.replace(/\b[A-Z]{2,5}\b/g, ''))) issues.push('Hoofdletters voor nadruk');
-  if (item.bron && item.bron !== 'cta' && item.bron !== 'team' && !quoteFound(item.bron, pages)) issues.push('Bron niet gevonden op de website, controleer de claim');
+  if (shown.length > max) issues.push(`${shown.length} tekens, maximaal ${max}`);
+  const ki = kiProblem(t);
+  if (ki) issues.push(ki);
+  if (BAD_CHARS.test(shown) || shown.includes('-')) issues.push('Bevat een streepje');
+  if (opts.headline && shown.includes('!')) issues.push('Uitroepteken in kop mag niet');
+  if (/\bik\b|\bmijn\b/i.test(shown)) issues.push('Ik vorm');
+  if (/[A-Z]{4,}/.test(shown.replace(/\b[A-Z]{2,5}\b/g, ''))) issues.push('Hoofdletters voor nadruk');
+  const free = ['cta', 'team', 'zoekwoord'];
+  if (item.bron && !free.includes(item.bron) && !quoteFound(item.bron, pages)) issues.push('Bron niet gevonden op de website, controleer de claim');
   if (!item.bron) issues.push('Geen bron opgegeven');
   return { text: t, bron: item.bron ?? '', issues };
 }
 
 function dedupe(items: Item[]) {
   const seen = new Set<string>();
-  return items.map((i) => { const k = i.text.toLowerCase(); if (seen.has(k)) return { ...i, issues: [...(i.issues ?? []), 'Dubbel'] }; seen.add(k); return i; });
+  return items.map((i) => { const k = shownText(i.text).toLowerCase(); if (seen.has(k)) return { ...i, issues: [...(i.issues ?? []), 'Dubbel'] }; seen.add(k); return i; });
 }
 
 export type Profile = { website: string; description?: string | null; audience?: string | null; usps?: Item[]; highlights?: Highlight[]; angles?: Angles | null; language?: string; countries?: string[] };
 const profileText = (p: Profile) => {
   const ang = anglesText(p.angles);
   return `Website: ${p.website}\nOmschrijving: ${p.description ?? ''}\nDoelgroep: ${p.audience ?? ''}\n` +
-    (ang ? `Aanbod per invalshoek (gecontroleerd, gebruik deze zinnen bij voorkeur):\n${ang}` : `USP's: ${(p.usps ?? []).map((u) => u.text).join('; ')}`) +
+    (ang ? `Klantvragen (gecontroleerd, gebruik deze zinnen bij voorkeur):\n${ang}` : `USP's: ${(p.usps ?? []).map((u) => u.text).join('; ')}`) +
     `\nHighlights: ${(p.highlights ?? []).map((h) => h.text).join('; ')}`;
 };
 
-// 1. Profiel voorstellen uit de website, opgebouwd in zes invalshoeken
+// 1. Profiel voorstellen uit de website, opgebouwd langs de Brandness klantvragen
 export async function suggestProfile(pages: Page[], language = 'nl') {
   needText(pages);
   const r = await ask(`Je bent een senior Google Ads strateeg bij een Nederlands bureau dat eerlijk advies geeft. ${RULES}`,
-`Lees de website en breng het aanbod in kaart in zes invalshoeken. Taal: ${language}.
+`Lees de website en beantwoord de zes vragen die een klant zich stelt voordat hij koopt of contact opneemt. Taal: ${language}.
 Elke zin moet direct bruikbaar zijn als advertentiekop: maximaal 30 tekens, concreet, vanuit de klant geschreven.
 
-1. probleem: de zorg, ergernis of vraag van de klant waar dit bedrijf op inspeelt. Alleen als de site daar iets over zegt.
-2. waarde: wat de klant krijgt en het belangrijkste resultaat, binnen 5 seconden te snappen.
-3. usps: alleen wat echt onderscheidend is. Toets elke kandidaat aan drie vragen: kan een concurrent dit ook zeggen (dan is het geen usp), is het te bewijzen met iets op de site, doet het ertoe voor deze klant. Gratis verzending, bedenktijd, retour, veilig betalen, breed assortiment, snelle levering zonder cijfer en keurmerken zijn nooit een usp. Denk aan specialisatie, eigen productie, exclusieve merken of producten, aantallen, snelheid met een concreet getal, herkomst. Vind je niets, geef dan een lege lijst. Liever niets dan een zwakke usp.
-4. extras: wat inbegrepen is of er gratis bij komt, met aantallen waar de site die noemt.
-5. bewijs: vertrouwen met cijfers: reviewscore en aantal reviews, aantal klanten, jaren ervaring, keurmerken.
-6. risico: wat het risico wegneemt, met de precieze voorwaarde: retourtermijn, bedenktijd, garantie, betaalmogelijkheden, gratis verzending vanaf een bedrag.
+1. probleem (Zoekvraag: hebben ze wat ik zoek?): waar de klant naar zoekt of wat hij wil oplossen, in woorden die hij zelf zou intypen. Alleen als de site daar iets over zegt.
+2. waarde (Opbrengst: wat heb ik eraan?): het resultaat voor de klant, niet wat het bedrijf doet. Kort genoeg om in één keer te snappen.
+3. usps (Waarom hier: waarom hier en niet elders?): alleen wat dit bedrijf kan zeggen en de meeste concurrenten niet, en wat de site aantoont. Gratis verzending, bedenktijd, retour, veilig betalen, een breed assortiment, snelle levering zonder getal en keurmerken horen hier nooit. Denk aan specialisatie, eigen productie, exclusieve merken, herkomst, aantallen of een levertijd met een concreet getal. Niets sterks gevonden? Geef een lege lijst.
+4. extras (Gemak: hoe makkelijk is het?): levering, advies, persoonlijk contact, montage, service, met getallen waar de site die noemt.
+5. bewijs (Bewijs: klopt wat ze beloven?): reviewscore en aantal reviews, aantal klanten, jaren ervaring, keurmerken.
+6. risico (Zekerheid: wat als het niet bevalt?): retourtermijn, garantie, bedenktijd, betaalmogelijkheden of gratis verzending vanaf een bedrag, met de precieze voorwaarde.
 
 Gewone service hoort nergens: orderbevestiging per mail, levertijd vermeld, bericht bij vertraging, contactformulier.
-Per invalshoek 0 tot 3 zinnen, elk met een letterlijk citaat van de site als bron.
+Per vraag 0 tot 3 zinnen, elk met een letterlijk citaat van de site als bron.
 
-Daarnaast 8 highlights (callouts) van maximaal 25 tekens, elk een ander voordeel, verdeeld over de categorieën vertrouwen, waarde, snelheid, kenmerk en risico. Geen herhaling van de waardepropositie.
+Daarnaast 8 highlights (callouts) van maximaal 25 tekens, elk een ander voordeel, verspreid over de soorten levering, zekerheid, service, aanbod, prijs en bewijs. Geen herhaling van de opbrengst.
 
-Geef JSON: {"description": "2 zinnen wat het bedrijf verkoopt", "audience": "1 tot 2 zinnen wie de klanten zijn, alleen als dat uit de site blijkt", "angles": {"probleem": [{"text": "...", "bron": "..."}], "waarde": [], "usps": [], "extras": [], "bewijs": [], "risico": []}, "highlights": [{"text": "...", "cat": "vertrouwen|waarde|snelheid|kenmerk|risico", "bron": "..."}]}
+Geef JSON: {"description": "2 zinnen wat het bedrijf verkoopt", "audience": "1 tot 2 zinnen wie de klanten zijn, alleen als dat uit de site blijkt", "angles": {"probleem": [{"text": "...", "bron": "..."}], "waarde": [], "usps": [], "extras": [], "bewijs": [], "risico": []}, "highlights": [{"text": "...", "cat": "levering|zekerheid|service|aanbod|prijs|bewijs", "bron": "..."}]}
 
 WEBSITE:${site(pages)}`, 3500);
   const raw = r.angles ?? {};
   const pre = emptyAngles();
   (Object.keys(pre) as AngleKey[]).forEach((k) => { pre[k] = dedupe((raw[k] ?? []).slice(0, 3).map((it: Item) => check(it, 30, pages, { headline: true }))); });
   const angles = judgeAngles(pre);
-  const cats = ['vertrouwen', 'waarde', 'snelheid', 'kenmerk', 'risico'];
-  const highlights: Highlight[] = dedupe((r.highlights ?? []).slice(0, 8).map((h: any) => check(h, 25, pages))).map((h: Item, i: number) => {
-    const cat = String(r.highlights?.[i]?.cat ?? '');
-    return { ...h, cat: (cats.includes(cat) ? cat : 'kenmerk') as Highlight['cat'] };
-  });
+  const highlights: Highlight[] = dedupe((r.highlights ?? []).slice(0, 8).map((h: any) => check(h, 25, pages))).map((h: Item, i: number) => ({ ...h, cat: normCat(r.highlights?.[i]?.cat) }));
   return {
     description: String(r.description ?? ''), audience: String(r.audience ?? ''),
     angles, highlights, gaps: gapsFor(angles, highlights),
@@ -130,18 +131,34 @@ WEBSITE:${site(pages)}`, 3500);
   };
 }
 
+// Zoekwoordinvoeging hoort in één kop, niet in meerdere
+function kiOnce(items: Item[]) {
+  let n = 0;
+  return items.map((i) => (hasKi(i.text) && ++n > 1 ? { ...i, issues: [...(i.issues ?? []), 'Zoekwoordinvoeging staat al in een andere kop'] } : i));
+}
+
 // 2. Responsive search ad: 12 koppen, 4 beschrijvingen, paden
 export async function writeRsa(pages: Page[], profile: Profile, adGroup: { name: string; keywords: string[]; finalUrl: string }, language = 'nl') {
   needText(pages);
   const landing = pages.find((p) => p.url.replace(/\/$/, '') === adGroup.finalUrl.replace(/\/$/, ''));
+  // Zoekwoordinvoeging alleen als de groep zoekwoorden heeft die als kop kunnen staan
+  const useKi = adGroup.keywords.length > 0 && adGroup.keywords.every((k) => k.length <= 30 && !/\d{3,}/.test(k));
   const r = await ask(`Je bent een ervaren Google Ads copywriter bij een Nederlands bureau. ${RULES}`,
 `Schrijf één responsive search ad voor deze advertentiegroep. Taal: ${language}.
 Advertentiegroep: ${adGroup.name}
 Zoekwoorden: ${adGroup.keywords.slice(0, 25).join(', ') || 'onbekend, leid af uit de naam'}
 Landingspagina: ${adGroup.finalUrl}
 
-Opbouw van de 12 koppen (elk maximaal 30 tekens, liefst 25 tot 30):
-koppen 1 en 2 relevantie (het zoekwoord of de productgroep), 3 en 4 waardepropositie, 5 en 6 onderscheidend voordeel, 7 en 8 vertrouwen of zekerheid (alleen als de site dat onderbouwt, anders nog een voordeel), 9 en 10 risico wegnemen (retour, verzending, service, alleen als het op de site staat), 11 en 12 call to action.\nGebruik voor koppen 3 tot en met 10 bij voorkeur de zinnen uit het aanbod per invalshoek hieronder, passend gemaakt voor deze advertentiegroep. Ontbreekt een invalshoek, vul die positie dan met een ander voordeel dat op de site staat.
+Opbouw van de 12 koppen (elk maximaal 30 tekens, liefst 25 tot 30), langs de Brandness klantvragen:
+${useKi ? 'kop 1 met zoekwoordinvoeging: {Keyword:standaardtekst}. De standaardtekst is de productgroep of dienst van deze advertentiegroep in maximaal 30 tekens, en de kop moet ook kloppen als Google het zoekwoord invult. Bron "zoekwoord". Gebruik zoekwoordinvoeging alleen in deze ene kop.' : 'kop 1 het belangrijkste zoekwoord of de productgroep. Geen zoekwoordinvoeging.'}
+koppen 2 en 3 de zoekvraag: het zoekwoord of de productgroep met een kenmerk of toepassing erbij,
+koppen 4 en 5 de opbrengst voor de klant,
+koppen 6 en 7 waarom hier,
+kop 8 gemak (levering, advies, service),
+kop 9 bewijs met een cijfer,
+kop 10 zekerheid (retour, garantie, betalen),
+koppen 11 en 12 een concrete actie.
+Neem voor koppen 4 tot en met 10 bij voorkeur de zinnen uit de klantvragen hieronder, passend gemaakt voor deze advertentiegroep. Staat iets niet op de site, vul die plek dan met een ander voordeel dat er wel staat.
 Geen twee koppen met dezelfde boodschap. Urgentie in hoogstens 2 koppen, en alleen als de site dat onderbouwt.
 4 beschrijvingen van maximaal 90 tekens: de eerste met het zoekwoord en een voordeel, de rest voegt nieuwe informatie toe (geen herhaling van koppen), minstens één met een duidelijke call to action.
 Twee paden van maximaal 15 tekens, zonder spaties, passend bij de landingspagina.
@@ -154,7 +171,7 @@ ${profileText(profile)}
 LANDINGSPAGINA:${landing ? site([landing], 6000) : ' (niet in de opgehaalde pagina\'s, gebruik de rest van de site)'}
 
 REST VAN DE WEBSITE:${site(pages.filter((p) => p !== landing), 18000)}`, 3500);
-  const headlines = dedupe((r.headlines ?? []).slice(0, 12).map((h: Item) => check(h, 30, pages, { headline: true })));
+  const headlines = kiOnce(dedupe((r.headlines ?? []).slice(0, 12).map((h: Item) => check(h, 30, pages, { headline: true }))));
   const descriptions = dedupe((r.descriptions ?? []).slice(0, 4).map((d: Item) => check(d, 90, pages)));
   const path = (s: unknown) => String(s ?? '').replace(/\s+/g, '').replace(/[^\p{L}\p{N}]/gu, '').slice(0, 15).toLowerCase();
   return { headlines, descriptions, path1: path(r.path1), path2: path(r.path2), finalUrl: adGroup.finalUrl };
@@ -168,7 +185,7 @@ export async function writeExtensions(pages: Page[], profile: Profile, language 
 `Schrijf extensies voor het hele account. Taal: ${language}.
 Sitelinks: 6 stuks. "text" maximaal 25 tekens, "d1" en "d2" elk maximaal 35 tekens, "url" kies uitsluitend uit deze lijst:
 ${urls}
-Callouts: 8 stuks van maximaal 25 tekens, elk een ander voordeel, verdeeld over vertrouwen, waarde, snelheid, kenmerken en risico wegnemen. Gebruik de highlights uit het profiel als basis. Een callout voegt iets toe en herhaalt niet de waardepropositie of de sitelinks.\nSitelinks: elk naar een andere pagina en een andere bedoeling (aanbod bekijken, vergelijken, vertrouwen, service), met beschrijvingen die iets toevoegen aan de linktekst.
+Callouts: 8 stuks van maximaal 25 tekens, elk een ander voordeel, verspreid over levering, zekerheid, service en advies, aanbod, prijs en voordeel, en bewijs. Gebruik de highlights uit het profiel als basis. Een callout voegt iets toe en herhaalt niet de waardepropositie of de sitelinks.\nSitelinks: elk naar een andere pagina met een ander doel (aanbod bekijken, kiezen of vergelijken, over het bedrijf, service), met beschrijvingen die iets toevoegen aan de linktekst.
 Geef JSON: {"sitelinks": [{"text": "...", "d1": "...", "d2": "...", "url": "...", "bron": "..."}], "callouts": [{"text": "...", "bron": "..."}]}
 
 BEDRIJFSPROFIEL:
@@ -191,9 +208,9 @@ WEBSITE:${site(pages)}`, 3000);
 export async function planSearchCampaign(pages: Page[], profile: Profile, brandTerms: string[], language = 'nl') {
   needText(pages);
   const urls = pages.map((p) => `${p.url} (${p.title})`).join('\n');
-  const r = await ask(`Je bent een ervaren Google Ads specialist die werkt volgens een vaste methodiek. ${RULES}`,
+  const r = await ask(`Je bent een ervaren Google Ads specialist bij een Nederlands bureau. ${RULES}`,
 `Stel een structuur voor voor één nieuwe zoekcampagne zonder merktermen (merk: ${brandTerms.join(', ') || 'onbekend'}). Taal: ${language}.
-Methode: groepeer op creatief thema. Een advertentiegroep is goed als één advertentie alle zoekwoorden erin geloofwaardig kan bedienen. Maak 3 tot 8 advertentiegroepen, gebaseerd op wat de website echt aanbiedt (categorieën, diensten).
+Groepeer zoekwoorden die dezelfde advertentietekst en dezelfde landingspagina verdienen. Past één tekst niet meer goed bij alle zoekwoorden in een groep, splits dan. Maak 3 tot 8 advertentiegroepen, gebaseerd op wat de website echt aanbiedt (categorieën, diensten).
 Per groep 5 tot 15 zoekwoorden met koopintentie of duidelijke vraag, zoals mensen zoeken, in kleine letters, zonder merknamen van het bedrijf zelf. Geen informatieve zoekwoorden (wat is, betekenis, zelf maken).
 De landingspagina kies je uitsluitend uit deze lijst:
 ${urls}
@@ -221,7 +238,7 @@ WEBSITE:${site(pages)}`, 3500);
 export function validateRsa(d: { headlines: Item[]; descriptions: Item[]; path1?: string; path2?: string }, pages: Page[]) {
   return {
     ...d,
-    headlines: dedupe(d.headlines.map((h) => check(h, 30, pages, { headline: true }))),
+    headlines: kiOnce(dedupe(d.headlines.map((h) => check(h, 30, pages, { headline: true })))),
     descriptions: dedupe(d.descriptions.map((x) => check(x, 90, pages)))
   };
 }
