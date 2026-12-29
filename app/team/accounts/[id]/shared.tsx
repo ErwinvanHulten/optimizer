@@ -1,5 +1,6 @@
 import { methodiekFor, actionKeyFor, ACTION_INFO, basisKind } from '@/lib/methodiek';
 import { CardActions } from './ui';
+import { ChangeView } from './change-view';
 
 export const MSG: Record<string, string> = {
   added: 'Account toegevoegd. Start bij Basis op orde, of klik op Nu analyseren voor de eerste kaarten.',
@@ -8,7 +9,8 @@ export const MSG: Record<string, string> = {
   analysed: 'Analyse klaar. Alles is bijgewerkt.',
   pending: 'De klant heeft de uitnodiging nog niet geaccepteerd.',
   linked: 'Gekoppeld! Het account doet nu mee in de motor.',
-  automation: 'Instellingen voor automatisch doorvoeren opgeslagen.'
+  automation: 'Instellingen voor automatisch doorvoeren opgeslagen.',
+  automation_run: 'Opgeslagen. Wat direct mocht, is meteen doorgevoerd. Je ziet het in het logboek.'
 };
 
 export function Flash({ sp }: { sp: { m?: string; e?: string } }) {
@@ -44,7 +46,7 @@ export function ActionCard({ c, accountId, hint }: { c: any; accountId: string; 
         <div style={{ flex: '999 1 520px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
           <h3 style={{ fontSize: 19, lineHeight: 1.3 }}>{c.title}</h3>
           <p style={{ margin: 0, fontSize: 14, lineHeight: 1.55, color: '#3d4659' }}>{c.why_team}</p>
-          {c.change_text && <div className="change">{c.change_text}</div>}
+          {c.change_text && <ChangeView text={c.change_text} />}
           {(c.warnings ?? []).map((w: string, i: number) => <div key={i} className={`alert ${w.startsWith('Automatisch doorvoeren mislukt') ? 'err' : 'info'}`} style={{ fontSize: 13 }}><strong>Let op:</strong> {w}</div>)}
           {(m?.stappen?.length ?? 0) > 0 && (
             <details>

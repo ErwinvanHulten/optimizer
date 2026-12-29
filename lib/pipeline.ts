@@ -233,7 +233,7 @@ export async function runAccount(accountId: string, trigger: 'nacht' | 'handmati
 
     // Automatische acties en meting: fouten hier mogen de run niet breken
     let auto = { applied: 0 } as { applied: number; errors?: string[] };
-    try { auto = await runAutomations(acc.id); } catch (e) { console.error('automatisering', e); }
+    try { auto = await runAutomations(acc.id, { nightly: trigger === 'nacht' }); } catch (e) { console.error('automatisering', e); }
     if (auto.applied) {
       const { data: still } = await sb.from('action_cards').select('prio').eq('account_id', acc.id).eq('status', 'open');
       await sb.from('accounts').update({ score: scoreFrom(still ?? []) }).eq('id', acc.id);

@@ -55,7 +55,7 @@ export default async function Instellingen({ params, searchParams }: { params: {
           <label className="row" style={{ gap: 8, fontWeight: 700 }}>
             <input type="checkbox" name="automation_enabled" defaultChecked={a.automation_enabled} style={{ width: 20, height: 20 }} /> Aan voor dit account
           </label>
-          <p className="small" style={{ margin: 0 }}>Welke acties de nachtrun zelf mag doen. Maximaal {MAX_AUTO_PER_NIGHT} per nacht, elke wijziging is terug te draaien.</p>
+          <p className="small" style={{ margin: 0 }}>Welke acties de Optimizer zelf mag doen. Bij opslaan wordt direct doorgevoerd wat al klaarstaat. Budget pacing en doelen alleen 's nachts. Maximaal {MAX_AUTO_PER_NIGHT} per dag, elke wijziging is terug te draaien.</p>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {autoKeys.map(([k, v]) => (
               <label key={k} className="row" style={{ gap: 10, fontSize: 14, border: '1px solid var(--line)', borderRadius: 10, padding: '10px 12px' }}>

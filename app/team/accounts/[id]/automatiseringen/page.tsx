@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { supabaseServer } from '@/lib/supabase/server';
 import { actionKeyFor, ACTION_INFO, orderCards, autoOn, type ActionKey } from '@/lib/methodiek';
-import { MAX_AUTO_PER_NIGHT } from '@/lib/automation';
+import { MAX_AUTO_PER_NIGHT, NIGHT_ONLY } from '@/lib/automation';
 import { AutomationSwitch, QueueButtons, RevertButton } from '../ui';
 import { dateNl } from '@/lib/format';
 
@@ -38,7 +38,7 @@ export default async function Automatiseringen({ params }: { params: { id: strin
           <div className="small">{c.title}{k === 'ngram' && <> · <Link href={`${base}/zoektermen`}>bekijk de woorden</Link></>}</div>
           {failed && <div className="small s-red">{failed}</div>}
         </div>
-        <span className={`pill ${state === 'gepland' ? 'ok' : ''}`}>{state === 'gepland' ? 'Vannacht' : state === 'wacht' ? 'Wacht op jou' : 'Uitgeschakeld'}</span>
+        <span className={`pill ${state === 'gepland' ? 'ok' : ''}`}>{state === 'gepland' ? (NIGHT_ONLY.includes(k) ? 'Bij de nachtanalyse' : 'Bij de volgende analyse') : state === 'wacht' ? 'Wacht op jou' : 'Uitgeschakeld'}</span>
         <QueueButtons cardId={c.id} accountId={a.id} />
       </li>
     );
@@ -50,7 +50,7 @@ export default async function Automatiseringen({ params }: { params: { id: strin
         <div>
           <h1 className="page-title">Automatiseringen</h1>
           <p style={{ margin: '6px 0 0', color: 'var(--muted)', maxWidth: 720 }}>
-            Wat de Optimizer zelf doet. Elke nacht tussen 02:00 en 06:00 analyseert hij het account en voert hij maximaal {MAX_AUTO_PER_NIGHT} veilige wijzigingen door. Bod en budget gaan nooit automatisch, die staan bij To-do's.
+            Wat de Optimizer zelf doet. Instellingen, uitsluitingslijsten en verspillende woordcombinaties voert hij direct door: na elke analyse en zodra je een actie aanzet. Budget pacing en doelen alleen in de nachtanalyse, met volledige data van gisteren. Maximaal {MAX_AUTO_PER_NIGHT} automatische wijzigingen per dag.
           </p>
         </div>
         <AutomationSwitch accountId={a.id} on={!!a.automation_enabled} />
@@ -59,7 +59,7 @@ export default async function Automatiseringen({ params }: { params: { id: strin
       <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div className="row between"><h3 style={{ fontSize: 18 }}>Wachtrij</h3><span className="small">{queued.length} {queued.length === 1 ? 'actie' : 'acties'}</span></div>
         {!a.automation_enabled && queued.length > 0 && <p className="small" style={{ margin: 0 }}>Automatisch doorvoeren staat uit. Zet hem aan, of voer acties nu zelf door.</p>}
-        {queued.length === 0 && <p className="small" style={{ margin: '6px 0' }}>{a.last_synced_at ? 'Niets in de wachtrij. Na de volgende nachtanalyse verschijnt hier wat er gepland staat.' : 'Draai eerst een analyse.'}</p>}
+        {queued.length === 0 && <p className="small" style={{ margin: '6px 0' }}>{a.last_synced_at ? 'Niets in de wachtrij. Na de volgende analyse verschijnt hier wat er klaarstaat.' : 'Draai eerst een analyse.'}</p>}
         <ul className="q-list">{queued.map((c) => <Row key={c.id} c={c} state={a.automation_enabled ? 'gepland' : 'wacht'} />)}</ul>
       </section>
 

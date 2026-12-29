@@ -5,7 +5,19 @@ import { executeSafely, revert, type Undo } from './mutations';
 import { errorText } from './gads';
 import { logEvent } from './events';
 
-export const MAX_AUTO_PER_NIGHT = 5;
+export const MAX_AUTO_PER_DAY = 5;
+export const MAX_AUTO_PER_NIGHT = MAX_AUTO_PER_DAY; // oude naam
+// Alleen in de nachtanalyse: hebben volledige dagdata nodig en mogen niet overdag schuiven
+export const NIGHT_ONLY: ActionKey[] = ['pacing', 'troas', 'tcpa'];
+
+// Begin van vandaag in Nederlandse tijd, als ISO tijdstip
+function startOfDayNl() {
+  const now = new Date();
+  const ymd = now.toLocaleDateString('en-CA', { timeZone: 'Europe/Amsterdam' });
+  const off = (now.toLocaleString('en-US', { timeZone: 'Europe/Amsterdam', timeZoneName: 'shortOffset' }).match(/GMT([+-]\d+)/)?.[1]) ?? '+1';
+  const h = Number(off);
+  return new Date(`${ymd}T00:00:00${h >= 0 ? '+' : '-'}${String(Math.abs(h)).padStart(2, '0')}:00`).toISOString();
+}
 const BID_BUDGET: ActionKey[] = ['budget_shift', 'troas', 'tcpa', 'geo', 'pacing'];
 
 const parseBrand = (s: string | null | undefined) => String(s ?? '').split(/[,\n;]/).map((t) => t.trim().toLowerCase()).filter((t) => t.length >= 2);
@@ -112,11 +124,15 @@ export async function revertChange(changelogId: string, userId: string) {
 }
 
 // Nachtrun: automatische acties voor dit account
-export async function runAutomations(accountId: string) {
+export async function runAutomations(accountId: string, opts: { nightly?: boolean; onlyKeys?: ActionKey[] } = {}) {
   const sb = supabaseAdmin();
   const { data: acc } = await sb.from('accounts').select('id,automation_enabled').eq('id', accountId).single();
   if (!acc?.automation_enabled) return { applied: 0 };
   if (await globalStop()) return { applied: 0, errors: ['Noodstop staat aan'] };
+  // Maximaal 5 automatische wijzigingen per dag, hoe vaak er ook geanalyseerd wordt
+  const { count } = await sb.from('changelog').select('id', { count: 'exact', head: true }).eq('account_id', accountId).eq('source', 'auto').gte('applied_at', startOfDayNl());
+  let room = MAX_AUTO_PER_DAY - (count ?? 0);
+  if (room <= 0) return { applied: 0, errors: [`Dagmaximum van ${MAX_AUTO_PER_DAY} automatische wijzigingen bereikt`] };
   const { data: prefs } = await sb.from('account_automation').select('action_key,enabled').eq('account_id', accountId);
   const { data: cards } = await sb.from('action_cards').select('*').eq('account_id', accountId).eq('status', 'open');
   const { data: stats } = await sb.from('campaign_stats').select('campaign_id,conv30').eq('account_id', accountId);
@@ -124,14 +140,16 @@ export async function runAutomations(accountId: string) {
   const targetsAuto = autoOn('targets', prefs);
   let applied = 0; const errors: string[] = [];
   for (const card of orderCards(cards ?? [])) {
-    if (applied >= MAX_AUTO_PER_NIGHT) break;
+    if (room <= 0) break;
     const key = actionKeyFor(card);
     if (!key) continue;
+    if (opts.onlyKeys && !opts.onlyKeys.includes(key)) continue;
+    if (NIGHT_ONLY.includes(key) && !opts.nightly) continue;
     // Targets: alleen met opt-in, bij 30+ conversies in 30 dagen. Leerfase en wijzigingen binnen 14 dagen blokkeert safetyBlock.
     const isTarget = key === 'troas' || key === 'tcpa';
     if (isTarget) { if (!targetsAuto || (conv30.get(String(card.campaign_id)) ?? 0) < 30) continue; }
     else if (ACTION_INFO[key].tier !== 'auto' || !autoOn(key, prefs)) continue;
-    try { await applyCard(card.id, 'auto', null); applied++; }
+    try { await applyCard(card.id, 'auto', null); applied++; room--; }
     catch (e) {
       const msg = errorText(e);
       errors.push(`${ACTION_INFO[key].label}: ${msg}`);

@@ -119,7 +119,7 @@ export default async function Overzicht({ params, searchParams }: { params: { id
           </Link>
           <Link href={`${base}/automatiseringen`} className="ready-item">
             <span className="ready-n">{autoQueued}</span>
-            <span><strong>Automatiseringen</strong><span className="small">{a.automation_enabled ? 'gepland voor vannacht' : 'automatisch staat uit'}</span></span>
+            <span><strong>Automatiseringen</strong><span className="small">{!a.automation_enabled ? 'automatisch staat uit' : autoQueued ? 'staan in de wachtrij' : 'niets in de wachtrij'}</span></span>
           </Link>
         </div>
       </section>

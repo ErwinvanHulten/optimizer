@@ -7,7 +7,7 @@ import { supabaseServer } from '@/lib/supabase/server';
 import { cleanCid } from '@/lib/format';
 import { sendLinkInvite, getAccountInfo, errorText } from '@/lib/gads';
 import { runAccount, refreshLinkStatus } from '@/lib/pipeline';
-import { applyCard, applyChange, revertChange } from '@/lib/automation';
+import { applyCard, applyChange, revertChange, runAutomations } from '@/lib/automation';
 import { pulseSafe } from '@/lib/pulse';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { actionKeyFor, ACTION_INFO } from '@/lib/methodiek';
@@ -179,8 +179,11 @@ export async function saveAutomation(fd: FormData) {
   await sb.from('accounts').update({ automation_enabled: fd.get('automation_enabled') === 'on' }).eq('id', accountId);
   const autoKeys = [...Object.entries(ACTION_INFO).filter(([, v]) => v.tier === 'auto').map(([k]) => k), 'targets'];
   await sb.from('account_automation').upsert(autoKeys.map((k) => ({ account_id: accountId, action_key: k, enabled: fd.get(`a_${k}`) === 'on' })));
+  // Wat direct mag, meteen doorvoeren
+  let applied = 0;
+  try { applied = (await runAutomations(accountId, { nightly: false })).applied; } catch (e) { console.error('direct doorvoeren', e); }
   revalidatePath(`/team/accounts/${accountId}`, 'layout');
-  redirect(`/team/accounts/${accountId}/instellingen?m=automation`);
+  redirect(`/team/accounts/${accountId}/instellingen?m=${applied ? 'automation_run' : 'automation'}`);
 }
 
 // Acties zonder herladen: geven een resultaat terug dat de knop direct toont
@@ -214,7 +217,13 @@ export async function revertInline(changelogId: string, accountId: string): Prom
 
 export async function setAutomationInline(accountId: string, on: boolean): Promise<InlineResult> {
   await requireTeam();
-  try { await supabaseServer().from('accounts').update({ automation_enabled: on }).eq('id', accountId); refresh(accountId); return { ok: true, message: on ? 'Automatisch doorvoeren staat aan' : 'Automatisch doorvoeren staat uit' }; }
+  try {
+    await supabaseServer().from('accounts').update({ automation_enabled: on }).eq('id', accountId);
+    let applied = 0;
+    if (on) { try { applied = (await runAutomations(accountId, { nightly: false })).applied; } catch (e) { console.error('direct doorvoeren', e); } }
+    refresh(accountId);
+    return { ok: true, message: !on ? 'Automatisch doorvoeren staat uit' : applied ? `Aan. ${applied} ${applied === 1 ? 'actie is' : 'acties zijn'} direct doorgevoerd, zie het logboek.` : 'Automatisch doorvoeren staat aan' };
+  }
   catch (e) { return fail(e); }
 }
 
