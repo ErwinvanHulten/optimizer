@@ -453,3 +453,11 @@ body{background:var(--bg);line-height:1.5;-webkit-font-smoothing:antialiased}
 @keyframes fnlFade{from{opacity:0;transform:translateX(-8px)}to{opacity:1;transform:none}}
 @keyframes fnlPulse{0%,100%{opacity:1}50%{opacity:.45}}
 @media (prefers-reduced-motion: reduce){.fnl-stage,.fnl-dropg,.fnl-dropg .fnl-drop{animation:none}}
+/* Uitstroom */
+.fnl-leak{stroke:#f0cf8f;stroke-width:1.5;stroke-linecap:round}
+.fnl-dropg.worst .fnl-leak{stroke:#e8b04a;stroke-width:2}
+.fnl svg.few .fnl-leak{stroke:var(--line2)}
+.fnl-bad .fnl-drop,.fnl-bad .fnl-note{fill:#b07a17}
+.fnl-dropg.fnl-bad .fnl-drop{animation:none}
+@media (prefers-reduced-motion: reduce){.fnl-dots{display:none}}
+.fnl-foot.bad strong{color:#b07a17}

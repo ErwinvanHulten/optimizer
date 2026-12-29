@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import Link from 'next/link';
 
 // Echte trechter vanaf de winkelwagen. Klikken staan erboven als instroom, zodat elke stap zichtbaar blijft.
@@ -58,6 +58,33 @@ export function FunnelChart({ f, todosHref }: { f: F; todosHref: string }) {
   const height = TOP + stages.length * (H + GAP);
 
   const key = `${view}`;
+  // Stippen als kopers: per lek verdwijnt een deel naar buiten, in dezelfde verhouding als de cijfers
+  const uid = useId().replace(/[^a-z0-9]/gi, '');
+  const N = 12, DUR = 4.2;
+  const yEnd = TOP + stages.length * (H + GAP) - GAP;
+  const legs = drops.map((_, i) => {
+    const yT = TOP + (i + 1) * (H + GAP) - GAP / 2;
+    const edge = CX + w(stages[i + 1].v) / 2;
+    const lost = stages[i].v - stages[i + 1].v;
+    return { yT, edge, share: d.cart ? Math.max(0, lost) / d.cart : 0 };
+  });
+  const counts = legs.map((l) => Math.round(l.share * N));
+  while (counts.reduce((t, c) => t + c, 0) > N - (d.purchase > 0 ? 1 : 0)) { const m = counts.indexOf(Math.max(...counts)); counts[m]--; }
+  const types: number[] = [];
+  counts.forEach((c, i) => { for (let k = 0; k < c; k++) types.push(i); });
+  while (types.length < N) types.push(-1);
+  // Gelijkmatig door elkaar, niet eerst alle uitvallers van de eerste stap
+  const order = types.map((t, i) => ({ t, k: (i * 7) % N })).sort((a, b) => a.k - b.k).map((x) => x.t);
+  const y0 = TOP + 4;
+  const kf = [
+    ...legs.map((l, i) => {
+      const fall = Math.round(78 * (l.yT - y0) / (yEnd - y0));
+      const out = Math.min(fall + 10, 92);
+      return `@keyframes f${uid}${i}{0%{transform:translate(0,0);opacity:0;fill:#fff}6%{opacity:.9}${fall}%{transform:translate(0,${l.yT - y0 - 3}px);fill:#fff}${out}%{transform:translate(${l.edge - CX + 6}px,${l.yT - y0 + 1}px);fill:#e8b04a;opacity:1}100%{transform:translate(${RX - 12 - CX}px,${l.yT - y0 + 14}px);fill:#e8b04a;opacity:0}}`;
+    }),
+    `@keyframes f${uid}p{0%{transform:translate(0,0);opacity:0}6%{opacity:.9}90%{transform:translate(0,${yEnd - y0 - 8}px);opacity:.9}100%{transform:translate(0,${yEnd - y0}px);opacity:0}}`
+  ].join('');
+  const jitter = [-8, 4, -2, 9, -6, 2, 7, -4, 0, 5, -9, 3];
   const options: [string, string][] = [['ALL', 'Alles'], ['MOBILE', 'Mobiel'], ['DESKTOP', 'Desktop']];
   return (
     <div className="fnl">
@@ -87,13 +114,22 @@ export function FunnelChart({ f, todosHref }: { f: F; todosHref: string }) {
           const y = TOP + (i + 1) * (H + GAP) - GAP / 2;
           const edge = CX + w(stages[i + 1].v) / 2 + 12;
           return (
-            <g key={i} className={`fnl-dropg ${x.bad ? 'fnl-bad' : 'fnl-ok'}`} style={{ animationDelay: `${stages.length * 160 + i * 140}ms` }}>
-              <line x1={edge} y1={y} x2={RX - 8} y2={y} />
+            <g key={i} className={`fnl-dropg ${x.bad ? 'fnl-bad' : 'fnl-ok'} ${i === worst ? 'worst' : ''}`} style={{ animationDelay: `${stages.length * 160 + i * 140}ms` }}>
+              <path d={`M${edge - 6} ${y} C ${edge + 40} ${y}, ${RX - 60} ${y + 8}, ${RX - 12} ${y + 14}`} fill="none" className="fnl-leak" />
               <text x={RX} y={y - 4} className="fnl-drop">{x.text}</text>
               <text x={RX} y={y + 14} className="fnl-note">{x.bad && i === worst ? `${x.note} · grootste lek` : x.note}</text>
             </g>
           );
         })}
+        {!few && (
+          <g className="fnl-dots" aria-hidden="true">
+            <style>{kf + `.fnl-dot-${uid}{animation-duration:${DUR}s;animation-iteration-count:infinite;animation-timing-function:linear;opacity:0}`}</style>
+            {order.map((t, i) => (
+              <circle key={i} className={`fnl-dot-${uid}`} cx={CX + jitter[i % jitter.length]} cy={y0} r={3}
+                style={{ animationName: t === -1 ? `f${uid}p` : `f${uid}${t}`, animationDelay: `${0.9 + (i * DUR) / N}s`, fill: '#fff' }} />
+            ))}
+          </g>
+        )}
       </svg>
       <div className={`fnl-foot ${cartBad ? 'bad' : ''}`}>
         {few
