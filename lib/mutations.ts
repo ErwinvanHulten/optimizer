@@ -1,6 +1,7 @@
 // Schrijflaag: voert een kaart door in Google Ads. Altijd eerst een proefrun (validate_only),
 // daarna pas echt. Elke actie geeft een "undo" terug waarmee de wijziging teruggedraaid kan worden.
 import { enums } from 'google-ads-api';
+import { planPacing, type PaceCampaign } from './pacing';
 import { customer } from './gads';
 import type { ActionKey } from './methodiek';
 
@@ -182,9 +183,10 @@ export async function execute(key: ActionKey, cid: string, card: Card, dry: bool
     }
 
     case 'pacing': {
-      // Dagbudgetten richting het maandbudget. Dode zone 10%, maximaal 15% per keer, campagnes die leren of recent zijn aangepast blijven buiten schot.
+      // Dagbudgetten richting het maandbudget, met verstand van winst (zie lib/pacing.ts). Dode zone 10%, maximaal 15% per campagne per keer.
       const budget = Number(card.change?.budget) || 0;
       if (!budget) throw new Error('Geen maandbudget ingesteld bij de doelstelling');
+      const be = Number(card.change?.be) > 0 ? Number(card.change.be) : null;
       const skip = new Set<string>((card.change?.skip ?? []).map(String));
       const today = new Date();
       const daysInMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
@@ -195,26 +197,31 @@ export async function execute(key: ActionKey, cid: string, card: Card, dry: bool
       const rows = await c.query(`
         SELECT campaign.id, campaign.name, campaign_budget.resource_name, campaign_budget.amount_micros, campaign_budget.explicitly_shared
         FROM campaign WHERE campaign.status = 'ENABLED'`);
-      const seen = new Set<string>(); let current = 0;
-      const own: { id: string; name: string; rn: string; amount: number }[] = [];
+      const met = await c.query(`
+        SELECT campaign.id, metrics.cost_micros, metrics.conversions_value, metrics.conversions, metrics.search_budget_lost_impression_share
+        FROM campaign WHERE campaign.status = 'ENABLED' AND segments.date DURING LAST_30_DAYS`);
+      const m = new Map<string, any>(met.map((r: any) => [String(r.campaign.id), r.metrics]));
+      const seen = new Set<string>();
+      const list: (PaceCampaign & { rn: string })[] = [];
       for (const r of rows) {
         const rn = String(r.campaign_budget.resource_name);
         if (seen.has(rn)) continue; seen.add(rn);
-        const amount = Number(r.campaign_budget.amount_micros) / 1e6;
-        current += amount;
-        if (!r.campaign_budget.explicitly_shared && !skip.has(String(r.campaign.id))) own.push({ id: String(r.campaign.id), name: String(r.campaign.name), rn, amount });
+        const x = m.get(String(r.campaign.id)) ?? {};
+        list.push({
+          id: String(r.campaign.id), name: String(r.campaign.name), rn, budget: Number(r.campaign_budget.amount_micros) / 1e6,
+          cost30: Number(x.cost_micros ?? 0) / 1e6, value30: Number(x.conversions_value ?? 0), conv30: Number(x.conversions ?? 0),
+          lostIs: Number(x.search_budget_lost_impression_share ?? 0), shared: !!r.campaign_budget.explicitly_shared, skip: skip.has(String(r.campaign.id))
+        });
       }
-      if (!current) throw new Error('Geen actieve campagnebudgetten gevonden');
-      const ratio = needed / current;
-      if (Math.abs(ratio - 1) <= 0.1) return { description: `Pacing binnen marge: ${Math.round(needed)} euro per dag nodig, ${Math.round(current)} ingesteld`, undo: null };
-      const factor = Math.min(1.15, Math.max(0.85, ratio));
-      if (!own.length) throw new Error('Alle campagnes leren, zijn recent aangepast of hebben een gedeeld budget');
-      const round = (n: number) => Math.max(1, Math.round(n * 100) / 100);
-      await c.campaignBudgets.update(own.map((b) => ({ resource_name: b.rn, amount_micros: Math.round(round(b.amount * factor) * 1e6) })), opts(dry));
+      const plan = planPacing(list, needed, be);
+      if (plan.direction === 'goed') return { description: `Pacing binnen marge: ${plan.needed} euro per dag nodig, ${plan.current} ingesteld`, undo: null };
+      if (!plan.changes.length) throw new Error(plan.note || 'Geen campagne om aan te passen: alle campagnes leren, zijn recent aangepast of hebben een gedeeld budget');
+      const byId = new Map(list.map((b) => [b.id, b]));
+      await c.campaignBudgets.update(plan.changes.map((ch) => ({ resource_name: byId.get(ch.id)!.rn, amount_micros: Math.round(ch.to * 1e6) })), opts(dry));
       return {
-        description: `Dagbudgetten ${factor > 1 ? 'verhoogd' : 'verlaagd'} met ${Math.round(Math.abs(factor - 1) * 100)}% op ${own.length} campagnes (${Math.round(mtd)} van ${Math.round(budget)} euro besteed, nog ${daysLeft} dagen)`,
-        undo: { kind: 'budget_update', items: own.map((b) => ({ resource_name: b.rn, amount_micros: Math.round(b.amount * 1e6) })) },
-        details: { ids: own.map((b) => b.id), factor, needed: Math.round(needed), current: Math.round(current) }
+        description: `Dagbudgetten ${plan.direction === 'omhoog' ? 'verhoogd' : 'verlaagd'} op ${plan.changes.length} ${plan.changes.length === 1 ? 'campagne' : 'campagnes'} (${Math.round(mtd)} van ${Math.round(budget)} euro besteed, nog ${daysLeft} dagen)${plan.note ? `. ${plan.note}` : ''}`,
+        undo: { kind: 'budget_update', items: plan.changes.map((ch) => ({ resource_name: byId.get(ch.id)!.rn, amount_micros: Math.round(ch.from * 1e6) })) },
+        details: { ids: plan.changes.map((ch) => ch.id), changes: plan.changes, needed: plan.needed, current: plan.current }
       };
     }
 

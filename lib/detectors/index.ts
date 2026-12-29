@@ -4,6 +4,7 @@
 import type { CampaignRow, DailyRow, SearchTermRow, ConversionActionRow } from '../gads';
 import { eur, num, pct } from '../format';
 import { breakEvenRoas, profitOf, VAT } from '../profit';
+import { planPacing } from '../pacing';
 
 export type Account = {
   id: string; naam: string; model: 'ecommerce' | 'leadgen';
@@ -405,7 +406,7 @@ function noImpressions({ campaigns, daily, dates }: DetectorInput): CardDraft[] 
 }
 
 // 7. Maandbudget loopt uit de pas -----------------------------------------------
-function pacing({ account, mtdCost, today }: DetectorInput): CardDraft[] {
+function pacing({ account, campaigns, mtdCost, today }: DetectorInput): CardDraft[] {
   if (!account.budget_maand) return [];
   const day = today.getDate();
   if (day < 5) return [];
@@ -414,17 +415,38 @@ function pacing({ account, mtdCost, today }: DetectorInput): CardDraft[] {
   const ratio = projected / account.budget_maand;
   if (Math.abs(ratio - 1) <= RULES.pacingTolerance) return [];
   const over = ratio > 1;
+  const daysLeft = daysInMonth - day + 1;
+  const needed = Math.max(0, (account.budget_maand - mtdCost) / daysLeft);
+  const be = account.model === 'ecommerce' ? breakEven(account) : null;
+  const plan = planPacing(campaigns.filter(enabled).map((c) => ({ id: c.campaign_id, name: c.name, budget: c.budget_daily, cost30: c.cost30, value30: c.value30, conv30: c.conv30, lostIs: Number(c.budget_lost_is ?? 0) })), needed, be);
+  const week = `${today.getFullYear()}-${today.getMonth() + 1}-w${Math.ceil(day / 7)}`;
+  const head = `Uitgegeven deze maand: ${eur(mtdCost)}. Verwachting aan het eind van de maand: ${eur(projected)} tegen een budget van ${eur(account.budget_maand)}. Nodig voor de rest van de maand: ${eur(needed)} per dag, ingesteld is ${eur(plan.current)}.`;
+  if (plan.direction === 'goed') return [];
+  if (!plan.changes.length) {
+    // Onderbesteding zonder zinvolle plek voor extra budget: eerlijk melden in plaats van toch verdelen
+    return [{
+      fingerprint: `pacing:${week}:under-none`, detector: 'pacing_info', module: 'Budget', prio: 'middel',
+      title: `Maandbudget wordt naar verwachting ${pct(1 - ratio)} onderbesteed, maar meer dagbudget helpt nu niet`,
+      why_team: `${head} ${plan.note} Wil de klant het budget toch benutten, kijk dan naar een minder streng doel ROAS bij campagnes boven break-even, meer producten of zoekwoorden, of een nieuwe campagne.`,
+      title_client: 'Er blijft budget liggen, en dat is bewust',
+      why_client: 'Je advertenties geven deze maand minder uit dan afgesproken. Meer budget zou nu naar advertenties gaan die geen winst opleveren. We bespreken graag hoe we het wel zinvol kunnen inzetten.',
+      change_text: campaigns.filter(enabled).slice(0, 8).map((c) => `${c.name} · ${eur(c.cost30 / 30)} per dag besteed van ${eur(c.budget_daily)}${be && c.cost30 > 0 ? ` · ROAS ${num(c.value30 / c.cost30)}` : ''}`).join('\n'),
+      change: { type: 'info' }, sop_ref: 'Budget Auditor, module Pacing',
+      impact_value: 0, impact_label: 'Budget bewust niet ingezet', confidence: 'middel'
+    }];
+  }
   return [{
-    fingerprint: `pacing:${today.getFullYear()}-${today.getMonth() + 1}-w${Math.ceil(day / 7)}:${over ? 'over' : 'under'}`, detector: 'pacing', module: 'Budget', prio: over ? 'hoog' : 'middel',
+    fingerprint: `pacing:${week}:${over ? 'over' : 'under'}`, detector: 'pacing', module: 'Budget', prio: over ? 'hoog' : 'middel',
     title: over ? `Maandbudget dreigt ${pct(ratio - 1)} te worden overschreden` : `Maandbudget wordt naar verwachting ${pct(1 - ratio)} onderbesteed`,
-    why_team: `Uitgegeven deze maand: ${eur(mtdCost)}. Verwachting aan het eind van de maand: ${eur(projected)} tegen een budget van ${eur(account.budget_maand)}. Pas dagbudgetten aan naar ${eur((account.budget_maand - mtdCost) / Math.max(1, daysInMonth - day + 1))} per dag voor de rest van de maand.`,
+    why_team: `${head} ${over
+      ? (be ? 'Afremmen gebeurt eerst bij campagnes onder break-even (tot 30%), daarna rond break-even, en winstgevende campagnes als laatste.' : 'De dagbudgetten gaan naar rato omlaag.')
+      : (be ? 'Extra budget gaat alleen naar campagnes die winst maken en tegen hun budget aanlopen.' : 'Extra budget gaat alleen naar campagnes die hun budget opmaken.')} ${over && be ? 'Verder maximaal 15% per campagne per keer.' : 'Maximaal 15% per campagne per keer.'}${plan.note ? ` ${plan.note}.` : ''}`,
     title_client: over ? 'Je budget netjes binnen de afspraak houden' : 'Je budget volledig benutten',
-    why_client: over ? 'Je advertenties geven deze maand sneller uit dan afgesproken. We remmen iets af zodat je binnen je budget blijft.' : 'Er blijft deze maand budget liggen. We zetten het in waar het het meeste oplevert.',
-    change_text: `Resterend per dag: ${eur((account.budget_maand - mtdCost) / Math.max(1, daysInMonth - day + 1))} over ${daysInMonth - day + 1} dagen`,
-    change: { type: 'pacing', projected, budget: account.budget_maand },
-    // Doorvoeren past de dagbudgetten aan: maximaal 15% per keer, alleen campagnes buiten de leerfase en zonder wijziging de laatste 7 dagen
+    why_client: over ? 'Je advertenties geven deze maand sneller uit dan afgesproken. We remmen eerst af waar het het minst oplevert.' : 'Er blijft deze maand budget liggen. We zetten het in bij de campagnes die het meeste opleveren.',
+    change_text: plan.changes.map((c) => `${c.name}   ${eur(c.from)} → ${eur(c.to)} per dag · ${c.reason}`).join('\n'),
+    change: { type: 'pacing', projected, budget: account.budget_maand, be },
     sop_ref: 'Budget Auditor, module Pacing',
-    impact_value: 0, impact_label: over ? 'Binnen budget blijven' : 'Budget benutten', confidence: 'hoog'
+    impact_value: 0, impact_label: over ? 'Binnen budget blijven' : 'Budget benutten waar het rendeert', confidence: 'hoog'
   }];
 }
 

@@ -1,3 +1,4 @@
+import { breakEvenRoas } from './profit';
 // Automatisch doorvoeren en doorvoeren na akkoord, met veiligheidsregels en logboek.
 import { supabaseAdmin } from './supabase/admin';
 import { ACTION_INFO, actionKeyFor, orderCards, autoOn, type ActionKey } from './methodiek';
@@ -65,14 +66,14 @@ export async function applyChange(card: CardLike, key: ActionKey, source: 'auto'
   }
   // Pacing: maandbudget meegeven en campagnes overslaan die leren of de laatste 7 dagen al zijn aangepast
   if (key === 'pacing') {
-    const { data: a2 } = await sb.from('accounts').select('budget_maand').eq('id', acc.id).single();
+    const { data: a2 } = await sb.from('accounts').select('budget_maand,model,marge,value_incl_vat').eq('id', acc.id).single();
     const since = new Date(Date.now() - 7 * 86400000).toISOString();
     const { data: recent } = await sb.from('changelog').select('details,baseline').eq('account_id', acc.id).gte('applied_at', since).is('reverted_at', null).in('action_type', ['budget_shift', 'troas', 'tcpa', 'pacing', 'geo']);
     const { data: learn } = await sb.from('campaign_stats').select('campaign_id,bidding_status').eq('account_id', acc.id);
     const skip = new Set<string>();
     (recent ?? []).forEach((r: any) => [...(r.details?.ids ?? []), r.baseline?.campaign_id].filter(Boolean).forEach((id: string) => skip.add(String(id))));
     (learn ?? []).forEach((l) => { if (String(l.bidding_status ?? '').includes('LEARNING')) skip.add(String(l.campaign_id)); });
-    card = { ...card, change: { ...(card.change ?? {}), budget: a2?.budget_maand, skip: [...skip] } };
+    card = { ...card, change: { ...(card.change ?? {}), budget: a2?.budget_maand, be: a2?.model === 'ecommerce' ? breakEvenRoas(a2) : null, skip: [...skip] } };
   }
   const baseline = await baselineFor(acc.id, card.campaign_id);
   const result = await executeSafely(key, acc.customer_id, { ...card, id: card.id ?? 'handmatig' }, parseBrand(acc.brand_terms));
