@@ -115,3 +115,36 @@ export function quoteFound(quote: string, pages: Page[]) {
   if (words.length < 3) return false;
   return all.some((t) => words.filter((w) => t.includes(w)).length / words.length >= 0.8);
 }
+
+// Tweede route: Claude haalt de pagina's op via de servers van Anthropic. Werkt ook als een host verzoeken vanaf Vercel blokkeert.
+export async function crawlViaClaude(website: string, maxPages = 8): Promise<Page[]> {
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key) throw new Error('ANTHROPIC_API_KEY ontbreekt');
+  const start = website.trim().startsWith('http') ? website.trim() : `https://${website.trim()}`;
+  const host = new URL(start).host.replace(/^www\./, '');
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-beta': 'web-fetch-2025-09-10', 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5', max_tokens: 1024,
+      tools: [{ type: 'web_fetch_20250910', name: 'web_fetch', max_uses: maxPages, allowed_domains: [host, `www.${host}`], max_content_tokens: 12000 }],
+      messages: [{ role: 'user', content: `Haal ${start} op. Haal daarna, op basis van de links op die pagina, de belangrijkste andere pagina's van dezelfde site op: hoofdcategorieën of diensten, over ons, verzending of levering, retour, service of veelgestelde vragen. In totaal maximaal ${maxPages} pagina's. Antwoord daarna alleen met het woord klaar.` }]
+    })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(`Ophalen via Claude mislukt: ${data?.error?.message ?? res.status}`);
+  const pages: Page[] = [];
+  for (const b of data.content ?? []) {
+    if (b.type !== 'web_fetch_tool_result' || b.content?.type !== 'web_fetch_result') continue;
+    const doc = b.content.content ?? {};
+    const raw = doc.source?.type === 'text' ? String(doc.source.data ?? '') : '';
+    if (!raw) continue;
+    const text = raw.includes('<') && raw.includes('</') ? clean(raw).text : raw.split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter((l) => l.length > 2).join('\n');
+    pages.push({ url: String(b.content.url ?? start), title: String(doc.title ?? ''), text: text.slice(0, 7000) });
+  }
+  if (!pages.length) {
+    const errs = (data.content ?? []).filter((b: any) => b.content?.type === 'web_fetch_tool_error').map((b: any) => b.content.error_code);
+    throw new Error(`Ook via Claude kwam er geen pagina binnen${errs.length ? ` (${[...new Set(errs)].join(', ')})` : ''}`);
+  }
+  return pages;
+}

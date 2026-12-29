@@ -2,7 +2,7 @@
 import { useState, useTransition } from 'react';
 import {
   suggestProfileInline, saveProfileInline, generateRsaInline, revalidateRsaInline, placeRsaInline,
-  generateExtensionsInline, placeExtensionsInline, planCampaignInline, writePlanRsaInline, placeCampaignInline, type WriteResult
+  generateExtensionsInline, placeExtensionsInline, planCampaignInline, writePlanRsaInline, placeCampaignInline, savePastedSiteInline, type WriteResult
 } from './write-actions';
 
 type Item = { text: string; bron?: string; issues?: string[] };
@@ -47,6 +47,8 @@ export function ProfileEditor({ accountId, initial }: { accountId: string; initi
     if (r.ok && r.data) setP((x) => ({ ...x, description: r.data.description || x.description, audience: r.data.audience || x.audience, usps: r.data.usps?.length ? r.data.usps : x.usps, highlights: r.data.highlights?.length ? r.data.highlights : x.highlights }));
   }); };
   const save = () => { setBusy('save'); start(async () => { setRes(await saveProfileInline(accountId, p)); setBusy(null); }); };
+  const [paste, setPaste] = useState('');
+  const savePaste = () => { setBusy('paste'); start(async () => { setRes(await savePastedSiteInline(accountId, p.website, paste)); setBusy(null); }); };
 
   return (
     <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -84,6 +86,14 @@ export function ProfileEditor({ accountId, initial }: { accountId: string; initi
         </div>
         <div className="field" style={{ flex: '1 1 160px' }}><label htmlFor="pl">Taal van de advertenties</label><select id="pl" value={p.language} onChange={(e) => set('language', e.target.value)}>{LANGS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></div>
       </div>
+      <details>
+        <summary style={{ cursor: 'pointer', fontSize: 14, fontWeight: 700 }}>Website lukt niet? Plak de tekst zelf</summary>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+          <p className="small" style={{ margin: 0 }}>Kopieer de tekst van de homepage en van pagina's als verzending, retour en over ons, en plak die hier. Claude gebruikt dan alleen deze tekst, en citaten worden hiertegen gecontroleerd.</p>
+          <textarea rows={6} value={paste} onChange={(e) => setPaste(e.target.value)} aria-label="Tekst van de website" />
+          <button className="btn ghost sm" style={{ alignSelf: 'flex-start' }} onClick={savePaste} disabled={!!busy || !p.website}>{busy === 'paste' ? <Busy text="Opslaan…" /> : 'Tekst gebruiken'}</button>
+        </div>
+      </details>
       <div className="row" style={{ gap: 10 }}>
         <button className="btn navy" onClick={save} disabled={!!busy}>{busy === 'save' ? <Busy text="Opslaan…" /> : 'Profiel opslaan'}</button>
         <Note r={res} />

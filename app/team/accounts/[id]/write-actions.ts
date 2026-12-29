@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { requireTeam } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabase/admin';
-import { crawl, type Page } from '@/lib/site';
+import { crawl, crawlViaClaude, type Page } from '@/lib/site';
 import { suggestProfile, writeRsa, writeExtensions, planSearchCampaign, validateRsa, type Profile } from '@/lib/claude';
 import { getAdGroups } from '@/lib/gads-ads';
 import { applyChange } from '@/lib/automation';
@@ -28,9 +28,29 @@ async function pagesFor(accountId: string, website: string, force = false): Prom
   const { data } = await sb.from('site_snapshots').select('*').eq('account_id', accountId).maybeSingle();
   const fresh = data && data.url === website && Date.now() - new Date(data.fetched_at).getTime() < 7 * 86400000;
   if (fresh && !force && Array.isArray(data.pages) && data.pages.length) return data.pages as Page[];
-  const pages = await crawl(website);
+  // Bewust geplakte tekst niet overschrijven
+  if (data?.url === website && Array.isArray(data.pages) && data.pages.some((p: any) => p.url === 'handmatig') && !force) return data.pages as Page[];
+  let pages: Page[];
+  try { pages = await crawl(website); }
+  catch (first) {
+    try { pages = await crawlViaClaude(website); }
+    catch (second) {
+      if (data?.url === website && Array.isArray(data.pages) && data.pages.length) return data.pages as Page[];
+      throw new Error(`${(first as Error).message}. ${(second as Error).message}. Plak de tekst van de belangrijkste pagina's bij Bedrijfsprofiel, onder "Website lukt niet?".`);
+    }
+  }
   await sb.from('site_snapshots').upsert({ account_id: accountId, url: website, pages, fetched_at: new Date().toISOString() });
   return pages;
+}
+
+// Laatste redmiddel: zelf tekst van de site plakken
+export async function savePastedSiteInline(accountId: string, website: string, text: string): Promise<WriteResult> {
+  await requireTeam();
+  try {
+    if (text.trim().length < 200) throw new Error('Plak wat meer tekst, minimaal een paar alinea\'s');
+    await supabaseAdmin().from('site_snapshots').upsert({ account_id: accountId, url: website.trim(), pages: [{ url: 'handmatig', title: 'Geplakte tekst van de website', text: text.slice(0, 40000) }], fetched_at: new Date().toISOString() });
+    return { ok: true, message: 'Tekst opgeslagen. Claude gebruikt deze tekst in plaats van de website.' };
+  } catch (e) { return fail(e); }
 }
 
 // Profiel
@@ -38,7 +58,7 @@ export async function suggestProfileInline(accountId: string, website: string, l
   await requireTeam();
   try {
     if (!website) throw new Error('Vul eerst de website in');
-    const pages = await pagesFor(accountId, website, true);
+    const pages = await pagesFor(accountId, website, false);
     const s = await suggestProfile(pages, language || 'nl');
     return { ok: true, message: `Voorstel op basis van ${pages.length} pagina's van de website`, data: s };
   } catch (e) { return fail(e); }
