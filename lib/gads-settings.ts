@@ -9,7 +9,7 @@ const micros = (v: unknown) => (Number(v) || 0) / 1e6;
 export type CampaignSetting = {
   id: string; name: string; channel: string;
   contentNetwork: boolean; partnerNetwork: boolean;
-  geoType: string; systemStatus: string; aiMax: boolean;
+  geoType: string; systemStatus: string; aiMax: boolean; serving: string;
   automation: { type: string; status: string }[];
 };
 
@@ -43,7 +43,7 @@ export async function getSettings(cid: string, brandTerms: string[]): Promise<Se
   const campaigns = await safe('campagne instellingen', errors, async () => {
     const base = `campaign.id, campaign.name, campaign.advertising_channel_type,
       campaign.network_settings.target_content_network, campaign.network_settings.target_partner_search_network,
-      campaign.geo_target_type_setting.positive_geo_target_type, campaign.bidding_strategy_system_status`;
+      campaign.geo_target_type_setting.positive_geo_target_type, campaign.bidding_strategy_system_status, campaign.serving_status`;
     let rows; let extended = true;
     try { rows = await c.query(`SELECT ${base}, campaign.asset_automation_settings, campaign.ai_max_setting.enable_ai_max FROM campaign WHERE campaign.status = 'ENABLED'`); }
     catch { extended = false; rows = await c.query(`SELECT ${base} FROM campaign WHERE campaign.status = 'ENABLED'`); }
@@ -55,13 +55,14 @@ export async function getSettings(cid: string, brandTerms: string[]): Promise<Se
         partnerNetwork: Boolean(cp.network_settings?.target_partner_search_network),
         geoType: name(enums.PositiveGeoTargetType as never, cp.geo_target_type_setting?.positive_geo_target_type),
         systemStatus: name(enums.BiddingStrategySystemStatus as never, cp.bidding_strategy_system_status),
+        serving: name(enums.CampaignServingStatus as never, cp.serving_status),
         aiMax: extended ? Boolean(cp.ai_max_setting?.enable_ai_max) : false,
         automation: extended ? (cp.asset_automation_settings ?? []).map((s: any) => ({
           type: name(enums.AssetAutomationType as never, s.asset_automation_type),
           status: name(enums.AssetAutomationStatus as never, s.asset_automation_status)
         })) : []
       } as CampaignSetting;
-    });
+    }).filter((c) => c.serving !== 'ENDED' && c.serving !== 'SUSPENDED');
   });
 
   const partnerPerf = await safe('zoekpartners', errors, async () => {

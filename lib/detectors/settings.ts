@@ -3,6 +3,16 @@ import type { SettingsData } from '../gads-settings';
 import type { Account, Campaign, CardDraft } from './index';
 import { eur, num, pct } from '../format';
 
+
+// Namen van de campagnes in de titel, zodat je direct ziet om welke het gaat
+function named(names: string[]): string {
+  const n = names.filter(Boolean);
+  if (!n.length) return '';
+  if (n.length === 1) return `: ${n[0]}`;
+  if (n.length === 2) return `: ${n[0]} en ${n[1]}`;
+  return `: ${n[0]}, ${n[1]} en ${n.length - 2} andere`;
+}
+
 export type SettingsInput = {
   account: Account; campaigns: Campaign[]; s: SettingsData;
   brandTerms: string[]; negatives: Set<string>; keywords: Set<string>;
@@ -53,7 +63,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
     const missing = pmax.filter((c) => !s.pmaxBrandExcluded!.has(c.id));
     if (missing.length) out.push({
       fingerprint: 'settings:pmax_brand_excl', detector: 'pmax_brand_exclusion', module: 'Merk', prio: brandTerms.length ? 'hoog' : 'middel',
-      title: `${missing.length} PMax ${missing.length === 1 ? 'campagne heeft' : 'campagnes hebben'} geen merkuitsluiting`,
+      title: `${missing.length} PMax ${missing.length === 1 ? 'campagne heeft' : 'campagnes hebben'} geen merkuitsluiting${named(missing.map((c) => c.name))}`,
       why_team: `Zonder merkuitsluiting bedient PMax ook zoekopdrachten op je eigen merk, die goedkoper via een merkcampagne gaan en de PMax resultaten mooier maken dan ze zijn. Merkuitsluitingen dekken alleen zoeken, Shopping en YouTube zoeken: vul aan met een lijst met merk uitsluitingswoorden.${brandTerms.length ? '' : ' Tip: vul de merktermen in bij de doelstelling voor de merkaandeel check.'}`,
       title_client: 'Niet meer betalen voor je eigen merknaam in Performance Max',
       why_client: 'Mensen die al naar jouw naam zoeken, vinden je toch wel. We zorgen dat Performance Max zich richt op nieuwe klanten.',
@@ -117,7 +127,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
   const disp = cs.filter((c) => c.channel === 'SEARCH' && c.contentNetwork);
   if (disp.length) out.push({
     fingerprint: 'settings:display_on_search', detector: 'display_on_search', module: 'Instellingen', prio: 'hoog',
-    title: `Display Netwerk staat aan op ${disp.length} ${disp.length === 1 ? 'zoekcampagne' : 'zoekcampagnes'}`,
+    title: `Display Netwerk staat aan op ${disp.length} ${disp.length === 1 ? 'zoekcampagne' : 'zoekcampagnes'}${named(disp.map((c) => c.name))}`,
     why_team: 'Hiermee draait er een verborgen display campagne mee op het zoekbudget. Dit is de grootste verspilling in instellingen.',
     title_client: 'Je zoekbudget alleen voor Google zoeken gebruiken',
     why_client: 'Een deel van je zoekbudget gaat nu naar banners op andere websites. We zetten dat uit, zodat het budget naar mensen gaat die actief zoeken.',
@@ -159,7 +169,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
   const geo = cs.filter((c) => (c.channel === 'SHOPPING' || c.channel === 'PERFORMANCE_MAX') && c.geoType === 'PRESENCE_OR_INTEREST');
   if (geo.length) out.push({
     fingerprint: 'settings:geo', detector: 'geo_presence', module: 'Instellingen', prio: 'middel',
-    title: `${geo.length} Shopping of PMax ${geo.length === 1 ? 'campagne staat' : 'campagnes staan'} op "Aanwezigheid of interesse"`,
+    title: `${geo.length} Shopping of PMax ${geo.length === 1 ? 'campagne staat' : 'campagnes staan'} op "Aanwezigheid of interesse"${named(geo.map((c) => c.name))}`,
     why_team: 'Je kunt alleen leveren in je eigen land, maar toont nu ook aan mensen die alleen interesse hebben in dat gebied. Zet op Aanwezigheid.',
     title_client: 'Alleen adverteren waar je ook levert',
     why_client: 'Je advertenties worden nu ook getoond aan mensen buiten je leveringsgebied. We beperken dat tot mensen die er echt zijn.',
@@ -177,7 +187,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
   const auto = pmax.map((c) => ({ c, on: c.automation.filter((a) => a.status === 'OPTED_IN' && unwanted[a.type]).map((a) => unwanted[a.type]) })).filter((x) => x.on.length);
   if (auto.length) out.push({
     fingerprint: 'settings:pmax_automation', detector: 'pmax_asset_automation', module: 'PMax', prio: 'middel',
-    title: `Automatische asset optimalisatie staat aan op ${auto.length} PMax ${auto.length === 1 ? 'campagne' : 'campagnes'}`,
+    title: `Automatische asset optimalisatie staat aan op ${auto.length} PMax ${auto.length === 1 ? 'campagne' : 'campagnes'}${named(auto.map((x) => x.c.name))}`,
     why_team: 'Google maakt dan zelf teksten, kiest landingspagina\'s of past beelden aan die je niet vooraf ziet. Standaard uit, tenzij het bewust gekozen is en er richtlijnen staan.',
     title_client: 'Zelf bepalen wat er in je advertenties staat',
     why_client: 'Google maakt nu zelf teksten en beelden voor je advertenties. We zetten dat uit, zodat alleen goedgekeurde teksten en beelden worden getoond.',
@@ -190,7 +200,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
   const aimax = cs.filter((c) => c.channel === 'SEARCH' && c.aiMax);
   if (aimax.length) out.push({
     fingerprint: 'settings:ai_max', detector: 'ai_max', module: 'Instellingen', prio: 'laag',
-    title: `AI Max staat aan op ${aimax.length} ${aimax.length === 1 ? 'campagne' : 'campagnes'}: controleer merk en URL instellingen`,
+    title: `AI Max staat aan op ${aimax.length} ${aimax.length === 1 ? 'campagne' : 'campagnes'}${named(aimax.map((c) => c.name))}. Controleer merk en URL instellingen`,
     why_team: 'Check handmatig: merkzoekopdrachten op "unbranded only" of gecontroleerd, URL uitsluitingen ingesteld, tekstrichtlijnen aanwezig. De API geeft die instellingen niet volledig terug.',
     title_client: 'Controle van een automatische Google functie',
     why_client: 'We controleren of een automatische functie van Google netjes is afgesteld op jouw merk en website.',
@@ -204,7 +214,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
     const names = [...s.rotateForever.values()];
     out.push({
       fingerprint: 'settings:rotation', detector: 'ad_rotation', module: 'Advertenties', prio: 'laag',
-      title: `Advertentierotatie staat niet op Optimaliseren in ${names.length} ${names.length === 1 ? 'campagne' : 'campagnes'}`,
+      title: `Advertentierotatie staat niet op Optimaliseren in ${names.length} ${names.length === 1 ? 'campagne' : 'campagnes'}${named(names)}`,
       why_team: 'Gelijkmatig roteren is alleen zinvol tijdens een bewust experiment.',
       title_client: 'De beste advertenties vaker laten zien',
       why_client: 'We laten Google de advertenties die het best werken vaker tonen.',
@@ -222,7 +232,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
     }).filter((x) => x.sl < 4 || x.co < 4);
     if (short.length) out.push({
       fingerprint: 'settings:extensions', detector: 'extensions', module: 'Advertenties', prio: 'laag',
-      title: `${short.length} ${short.length === 1 ? 'zoekcampagne heeft' : 'zoekcampagnes hebben'} te weinig sitelinks of callouts`,
+      title: `${short.length} ${short.length === 1 ? 'zoekcampagne heeft' : 'zoekcampagnes hebben'} te weinig sitelinks of callouts${named(short.map((x) => x.c.name))}`,
       why_team: 'Minimaal 4 sitelinks en 4 callouts per campagne (account niveau telt mee).',
       title_client: 'Grotere en completere advertenties',
       why_client: 'Met extra links en voordelen onder je advertentie val je meer op en klikken mensen sneller door.',
@@ -236,7 +246,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
   const misconf = cs.filter((c) => c.systemStatus.startsWith('MISCONFIGURED'));
   if (misconf.length) out.push({
     fingerprint: 'settings:misconfigured', detector: 'bidding_status', module: 'Biedingen', prio: 'hoog',
-    title: `Biedstrategie verkeerd ingesteld op ${misconf.length} ${misconf.length === 1 ? 'campagne' : 'campagnes'}`,
+    title: `Biedstrategie verkeerd ingesteld op ${misconf.length} ${misconf.length === 1 ? 'campagne' : 'campagnes'}${named(misconf.map((c) => c.name))}`,
     why_team: misconf.map((c) => `${c.name}: ${c.systemStatus.toLowerCase().replace(/_/g, ' ')}`).join(' · '),
     title_client: 'Een instelling in je biedstrategie corrigeren',
     why_client: 'Een van je campagnes kan door een instelling niet goed bieden. We lossen dat op.',
@@ -247,7 +257,7 @@ export function runSettingsChecks(i: SettingsInput): CardDraft[] {
   const longLearn = cs.filter((c) => (i.learningDays.get(c.id) ?? 0) >= 14);
   if (longLearn.length) out.push({
     fingerprint: 'settings:learning', detector: 'bidding_status', module: 'Biedingen', prio: 'middel',
-    title: `${longLearn.length} ${longLearn.length === 1 ? 'campagne leert' : 'campagnes leren'} al 14 dagen of langer`,
+    title: `${longLearn.length} ${longLearn.length === 1 ? 'campagne leert' : 'campagnes leren'} al 14 dagen of langer${named(longLearn.map((c) => c.name))}`,
     why_team: 'Leren hoort te verklaren zijn uit een recente wijziging. Blijft het hangen, check dan conversievolume en of er steeds kleine wijzigingen gedaan worden.',
     title_client: 'Een campagne die niet uit de leerfase komt',
     why_client: 'Een campagne komt niet goed op gang. We kijken waarom en geven hem de rust of data die nodig is.',
