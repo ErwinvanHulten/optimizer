@@ -444,8 +444,8 @@ export async function excludeReviewInline(accountId: string, items: { term: stri
     const exact = [...new Set(clean.filter((i) => i.exact).map((i) => i.term))];
     const { data: open } = await sb.from('search_term_reviews').select('term,cost').eq('account_id', accountId).eq('status', 'open');
     const costs: Record<string, number> = {};
-    for (const w of words) costs[w] = Math.round((open ?? []).filter((o) => has(o.term, w)).reduce((t, o) => t + Number(o.cost || 0), 0));
-    for (const e of exact) costs[e] = Math.round(Number((open ?? []).find((o) => o.term === e)?.cost ?? 0));
+    for (const w of words) costs[w] = Math.round((open ?? []).filter((o) => has(o.term, w)).reduce((t, o) => t + Number(o.cost || 0), 0) * 100) / 100;
+    for (const e of exact) costs[e] = Math.round(Number((open ?? []).find((o) => o.term === e)?.cost ?? 0) * 100) / 100;
     const r = await applyChange({ id: null, account_id: accountId, detector: 'term_review', fingerprint: 'terms:review', campaign_id: null, change: { words, exact, costs } }, 'irrelevant', 'app', p.id, { skipSafety: true });
     // Alles wat nu geblokkeerd wordt, van de lijst halen
     const done = (open ?? []).map((o) => o.term).filter((t) => exact.includes(t) || words.some((w) => has(t, w)));

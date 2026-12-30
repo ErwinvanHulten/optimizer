@@ -94,8 +94,9 @@ export async function applyChange(card: CardLike, key: ActionKey, source: 'auto'
     // Zoektermen uit de dagelijkse beoordeling, met de hand of automatisch
     blocked = Object.entries(card.change.costs as Record<string, number>).filter(([w]) => isAdded(w)).reduce((t, [, c]) => t + Number(c || 0), 0);
   }
+  blocked = Math.round(blocked * 100) / 100;
   await logEvent(acc.id, source === 'auto' ? 'auto' : 'doorgevoerd', result.description, {
-    detail: blocked ? `Wat nu is uitgesloten kostte de afgelopen 30 dagen samen ${Math.round(blocked)} euro zonder conversie` : undefined,
+    detail: blocked ? `Wat nu is uitgesloten kostte de afgelopen 30 dagen samen € ${blocked.toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zonder conversie` : undefined,
     amount: blocked || undefined, meta: { action: key, card: card.id }
   });
   return result;
@@ -144,8 +145,8 @@ async function excludeSureTerms(accountId: string) {
   const words = [...new Set(rows.filter((r) => !r.exact && r.word).map((r) => norm(String(r.word))))];
   const exact = [...new Set(rows.filter((r) => r.exact || !r.word).map((r) => norm(r.term)))];
   const costs: Record<string, number> = {};
-  for (const w of words) costs[w] = Math.round(rows.filter((r) => has(r.term, w)).reduce((t, r) => t + Number(r.cost || 0), 0));
-  for (const e of exact) costs[e] = Math.round(Number(rows.find((r) => norm(r.term) === e)?.cost ?? 0));
+  for (const w of words) costs[w] = Math.round(rows.filter((r) => has(r.term, w)).reduce((t, r) => t + Number(r.cost || 0), 0) * 100) / 100;
+  for (const e of exact) costs[e] = Math.round(Number(rows.find((r) => norm(r.term) === e)?.cost ?? 0) * 100) / 100;
   await applyChange({ id: null, account_id: accountId, detector: 'term_review', fingerprint: 'terms:auto', campaign_id: null, change: { words, exact, costs } }, 'irrelevant', 'auto', null, { skipSafety: true });
   const { data: open } = await sb.from('search_term_reviews').select('term').eq('account_id', accountId).eq('status', 'open');
   const done = (open ?? []).map((o) => o.term).filter((t) => exact.includes(norm(t)) || words.some((w) => has(t, w)));
