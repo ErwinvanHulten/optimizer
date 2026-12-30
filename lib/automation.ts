@@ -86,9 +86,16 @@ export async function applyChange(card: CardLike, key: ActionKey, source: 'auto'
     baseline, source, action_type: key, undo: result.undo, details: { ...(result.details ?? {}), ids: [card.campaign_id, card.change?.from, card.change?.to].filter(Boolean) }
   });
   const added = result.details?.added as string[] | undefined;
-  const blocked = key === 'ngram' ? (card.change?.ngrams ?? []).filter((g: any) => added ? added.includes(String(g.ngram).toLowerCase()) : true).reduce((t: number, g: any) => t + Number(g.cost || 0), 0) : 0;
+  // Geblokkeerde verspilling: de kosten van de laatste 30 dagen van wat nu is uitgesloten
+  const isAdded = (w: string) => (added ? added.map((a) => String(a).toLowerCase()).includes(String(w).toLowerCase()) : true);
+  let blocked = 0;
+  if (key === 'ngram') blocked = (card.change?.ngrams ?? []).filter((g: any) => isAdded(g.ngram)).reduce((t: number, g: any) => t + Number(g.cost || 0), 0);
+  else if (card.change?.costs && typeof card.change.costs === 'object') {
+    // Zoektermen uit de dagelijkse beoordeling, met de hand of automatisch
+    blocked = Object.entries(card.change.costs as Record<string, number>).filter(([w]) => isAdded(w)).reduce((t, [, c]) => t + Number(c || 0), 0);
+  }
   await logEvent(acc.id, source === 'auto' ? 'auto' : 'doorgevoerd', result.description, {
-    detail: blocked ? `Deze combinaties kostten de afgelopen 30 dagen samen ${Math.round(blocked)} euro zonder conversie` : undefined,
+    detail: blocked ? `Wat nu is uitgesloten kostte de afgelopen 30 dagen samen ${Math.round(blocked)} euro zonder conversie` : undefined,
     amount: blocked || undefined, meta: { action: key, card: card.id }
   });
   return result;
