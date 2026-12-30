@@ -84,7 +84,7 @@ function Item({ href, icon, label, on, count, tone }: { href: string; icon: stri
   );
 }
 
-export function Sidebar({ accounts, appName, userName, staff = true, admin = false, workspace = '' }: { accounts: ShellAccount[]; appName: string; userName: string; staff?: boolean; admin?: boolean; workspace?: string }) {
+export function Sidebar({ accounts, appName, userName, staff = true, admin = false, workspace = '', billing = false }: { accounts: ShellAccount[]; appName: string; userName: string; staff?: boolean; admin?: boolean; workspace?: string; billing?: boolean }) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
@@ -131,7 +131,9 @@ export function Sidebar({ accounts, appName, userName, staff = true, admin = fal
           {staff && <Item href="/team/automatiseringen" icon="auto" label="Automatiseringen" on={path.startsWith('/team/automatiseringen')} />}
           {staff && <Item href="/team/accounts/new" icon="plus" label="Account toevoegen" on={path === '/team/accounts/new'} />}
           {staff && <Item href="/team/instellingen" icon="set" label="Instellingen" on={path.startsWith('/team/instellingen')} />}
-          {admin && <Item href="/team/beheer" icon="klanten" label="Beheer" on={path.startsWith('/team/beheer')} />}
+          {billing && <Item href="/team/abonnement" icon="set" label="Abonnement" on={path.startsWith('/team/abonnement')} />}
+          {admin && <Item href="/team/beheer" icon="klanten" label="Beheer" on={path === '/team/beheer'} />}
+          {admin && <Item href="/team/beheer/pakketten" icon="box" label="Pakketten" on={path.startsWith('/team/beheer/pakketten')} />}
         </nav>
 
         <div className="side-foot">

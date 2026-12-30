@@ -461,3 +461,39 @@ body{background:var(--bg);line-height:1.5;-webkit-font-smoothing:antialiased}
 .fnl-dropg.fnl-bad .fnl-drop{animation:none}
 @media (prefers-reduced-motion: reduce){.fnl-dots{display:none}}
 .fnl-foot.bad strong{color:#b07a17}
+
+/* Prijskaarten */
+.prc{display:flex;flex-direction:column;align-items:center;gap:10px;width:100%}
+.prc-toggle{display:inline-flex;background:#fff;border:1px solid var(--line);border-radius:999px;padding:4px;gap:4px}
+.prc-toggle button{border:0;background:transparent;border-radius:999px;padding:8px 18px;font:inherit;font-weight:700;cursor:pointer;color:var(--navy);display:inline-flex;align-items:center;gap:8px}
+.prc-toggle button.on{background:var(--navy);color:#fff}
+.prc-save{background:var(--greenbg);color:#1f5f3d;border-radius:999px;padding:2px 8px;font-size:12px}
+.prc-toggle button.on .prc-save{background:#fcdb3b;color:var(--navy)}
+.prc-note{font-size:13px;color:var(--muted);margin:0 0 8px}
+.prc-grid{display:grid;gap:16px;width:100%}
+.prc-card{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:24px;display:flex;flex-direction:column;gap:10px;position:relative}
+.prc-card.hl{border:2px solid var(--navy);box-shadow:0 10px 30px rgba(31,43,71,.10)}
+.prc-card.hl::before{content:"";position:absolute;top:-2px;left:24px;right:24px;height:4px;background:var(--orange);border-radius:0 0 4px 4px}
+.prc-name{font-size:22px;font-weight:800;color:var(--navy)}
+.prc-tag{font-size:13px;font-weight:700;color:var(--orange);margin-top:-6px}
+.prc-sub{color:var(--muted);font-size:14px;min-height:20px}
+.prc-price{display:flex;align-items:baseline;gap:8px;margin-top:8px;min-height:48px}
+.prc-amount{font-size:36px;font-weight:800;color:var(--navy);letter-spacing:-.02em}
+.prc-per{color:var(--muted);font-size:14px}
+.prc-old{color:var(--muted);text-decoration:line-through;font-size:15px}
+.prc-budget{font-size:14px;color:var(--navy)}
+.prc-btn{width:100%;justify-content:center;margin:6px 0 4px}
+.prc-btn:not(.navy){background:#fff;color:var(--navy);border:1.5px solid var(--navy)}
+.prc-btn:not(.navy):hover{background:var(--navy);color:#fff}
+.prc-card .prc-budget{min-height:40px}
+.prc-feat{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column;gap:8px;font-size:14px}
+.prc-feat li{padding-left:20px;position:relative}
+.prc-feat li::before{content:"+";position:absolute;left:0;color:var(--orange);font-weight:800}
+@media (max-width: 980px){.prc-grid{grid-template-columns:1fr 1fr !important}}
+@media (max-width: 620px){.prc-grid{grid-template-columns:1fr !important}}
+
+/* Budgetmelding */
+.budget-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;background:#fff7df;border:1px solid #f0cf8f;border-radius:var(--r);padding:12px 16px;margin-bottom:16px}
+.budget-bar.stop{background:#fdecea;border-color:#f3b8b1}
+.budget-bar .bb-count{font-size:22px;font-weight:800;color:var(--navy);min-width:34px;text-align:center}
+.budget-bar .bb-text{flex:1;min-width:240px;font-size:14px}

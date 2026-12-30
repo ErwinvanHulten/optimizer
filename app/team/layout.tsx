@@ -5,6 +5,9 @@ import { Sidebar, type ShellAccount } from '../shell';
 import { APP_NAME } from '../components';
 import { bucketOf } from './accounts/[id]/shared';
 import { actionKeyFor, ACTION_INFO, autoOn } from '@/lib/methodiek';
+import { supabaseAdmin } from '@/lib/supabase/admin';
+import { budgetState, type BudgetState } from '@/lib/billing';
+import { BudgetBar } from './budget-bar';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,10 +38,25 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
       auto: own.filter((c) => { const k = actionKeyFor(c); return !!k && ACTION_INFO[k].tier === 'auto' && autoOn(k, p); }).length
     };
   });
+  // Abonnement en budgetgrens, alleen voor klantomgevingen
+  let st: BudgetState | null = null;
+  let owner = false;
+  if (ws!.kind === 'klant') {
+    const adm = supabaseAdmin();
+    const [{ data: w }, { data: mem }] = await Promise.all([
+      adm.from('workspaces').select('plan_id,over_budget_since,spend30').eq('id', ws!.id).single(),
+      adm.from('workspace_members').select('role').eq('workspace_id', ws!.id).eq('user_id', me.id).maybeSingle()
+    ]);
+    owner = mem?.role === 'owner' || me.role === 'admin';
+    if (w?.plan_id) {
+      const { data: plan } = await adm.from('plans').select('budget_limit').eq('id', w.plan_id).maybeSingle();
+      st = budgetState(w, plan?.budget_limit == null ? null : Number(plan.budget_limit));
+    }
+  }
   return (
     <div className="shell">
-      <Sidebar accounts={accounts} appName={APP_NAME} userName={me.naam || me.email || ''} staff={isStaff(me)} admin={me.role === 'admin'} workspace={ws!.naam} />
-      <div className="shell-main">{children}</div>
+      <Sidebar accounts={accounts} appName={APP_NAME} userName={me.naam || me.email || ''} staff={isStaff(me)} admin={me.role === 'admin'} workspace={ws!.naam} billing={owner} />
+      <div className="shell-main">{st && <div style={{ padding: '16px 32px 0' }}><BudgetBar st={st} owner={owner} /></div>}{children}</div>
     </div>
   );
 }

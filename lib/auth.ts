@@ -105,3 +105,15 @@ export async function assertBelongs(table: 'action_cards' | 'changelog', id: str
   const { data } = await supabaseAdmin().from(table).select('account_id').eq('id', id).maybeSingle();
   if (!data || data.account_id !== accountId) throw new AccessError('Geen toegang tot dit onderdeel');
 }
+
+// Eigenaar van een klantomgeving (of beheerder). Voor betalen en het abonnement.
+export async function requireOwner(): Promise<{ p: Profile; ws: Workspace }> {
+  const p = await requireTeam();
+  const ws = await currentWorkspace();
+  if (!ws || ws.kind !== 'klant') redirect('/team');
+  if (p.role !== 'admin') {
+    const { data } = await supabaseAdmin().from('workspace_members').select('role').eq('workspace_id', ws.id).eq('user_id', p.id).maybeSingle();
+    if (data?.role !== 'owner') redirect('/team');
+  }
+  return { p, ws };
+}

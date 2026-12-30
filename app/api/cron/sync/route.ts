@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { runAccount } from '@/lib/pipeline';
 import { usableWorkspaceIds } from '@/lib/workspaces';
+import { checkBudgets } from '@/lib/billing';
 
 export const maxDuration = 300;
 export const dynamic = 'force-dynamic';
@@ -35,6 +36,8 @@ export async function GET(req: Request) {
     try { await runAccount(a.id); done++; }
     catch (e) { errors.push({ account: a.naam, error: (e as Error).message }); }
   }
+  // Besteding per omgeving meten voor de budgetgrens van het pakket
+  try { await checkBudgets(); } catch (e) { errors.push({ account: 'budgetcontrole', error: (e as Error).message }); }
   if (run) await sb.from('runs').update({ finished_at: new Date().toISOString(), accounts_done: done, errors }).eq('id', run.id);
   return NextResponse.json({ done, errors });
 }

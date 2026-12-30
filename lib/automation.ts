@@ -1,3 +1,4 @@
+import { automationBlockedFor } from './billing';
 import { breakEvenRoas } from './profit';
 // Automatisch doorvoeren en doorvoeren na akkoord, met veiligheidsregels en logboek.
 import { supabaseAdmin } from './supabase/admin';
@@ -150,6 +151,8 @@ export async function runAutomations(accountId: string, opts: { nightly?: boolea
   const { data: acc } = await sb.from('accounts').select('id,automation_enabled,model,marge').eq('id', accountId).single();
   if (!acc?.automation_enabled) return { applied: 0 };
   if (await globalStop()) return { applied: 0, errors: ['Noodstop staat aan'] };
+  const blocked = await automationBlockedFor(accountId);
+  if (blocked) return { applied: 0, errors: [blocked] };
   // Maximaal 5 automatische wijzigingen per dag, hoe vaak er ook geanalyseerd wordt
   const { count } = await sb.from('changelog').select('id', { count: 'exact', head: true }).eq('account_id', accountId).eq('source', 'auto').gte('applied_at', startOfDayNl());
   let room = MAX_AUTO_PER_DAY - (count ?? 0);
